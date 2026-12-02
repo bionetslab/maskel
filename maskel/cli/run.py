@@ -66,7 +66,7 @@ def _add_image_args(parser: argparse.ArgumentParser) -> None:
         default=None,
         metavar="N",
         help="Voxels read beyond each tile core for the thinning, one value or "
-        "one per axis (default 100). Roughly 2x the largest radius in voxels. "
+        "one per axis (default 100). Roughly 4x the largest radius in voxels. "
         "Not with --tile-shape auto.",
     )
     parser.add_argument(

@@ -107,7 +107,7 @@ class TestPipelineConfig:
 
     def test_defaults(self):
         c = PipelineConfig()
-        assert c.schema_version == CONFIG_SCHEMA_VERSION == 8
+        assert c.schema_version == CONFIG_SCHEMA_VERSION == 9
         assert c.spacing is None
         assert c.preprocessing == PreprocessingConfig()
         assert c.output == OutputConfig()
@@ -162,7 +162,7 @@ class TestPipelineConfig:
         ("output_flag", "feature_flag"),
         [
             ("write_branch_csv", "branches"),
-            ("write_node_csv", "nodes"),
+            ("write_node_h5", "nodes"),
         ],
     )
     def test_from_dict_rejects_output_flag_without_matching_feature_flag(
@@ -177,17 +177,17 @@ class TestPipelineConfig:
             PipelineConfig.from_dict(data)
 
     def test_from_dict_reports_every_mismatched_pair_at_once(self):
-        data = {"output": {"write_branch_csv": True, "write_node_csv": True}}
+        data = {"output": {"write_branch_csv": True, "write_node_h5": True}}
         with pytest.raises(ValueError) as excinfo:
             PipelineConfig.from_dict(data)
         message = str(excinfo.value)
         assert "write_branch_csv" in message
-        assert "write_node_csv" in message
+        assert "write_node_h5" in message
 
     def test_from_dict_accepts_output_flag_with_matching_feature_flag(self):
         data = {
             "feature_extraction": {"branches": True, "nodes": True},
-            "output": {"write_branch_csv": True, "write_node_csv": True},
+            "output": {"write_branch_csv": True, "write_node_h5": True},
         }
         c = PipelineConfig.from_dict(data)  # must not raise
         assert c.output.write_branch_csv is True

@@ -7,7 +7,7 @@ from skan import Skeleton
 
 
 def radius_stats(radius: np.ndarray) -> dict[str, float]:
-    """Mean, std, min and max radius and diameter over the positive radii."""
+    """Mean, std, min and max radius over the positive radii."""
     radius = radius[radius > 0]
     if radius.size:
         mean_r, std_r = float(np.mean(radius)), float(np.std(radius))
@@ -19,10 +19,6 @@ def radius_stats(radius: np.ndarray) -> dict[str, float]:
         "std_radius": std_r,
         "min_radius": min_r,
         "max_radius": max_r,
-        "mean_diameter": 2.0 * mean_r,
-        "std_diameter": 2.0 * std_r,
-        "min_diameter": 2.0 * min_r,
-        "max_diameter": 2.0 * max_r,
     }
 
 

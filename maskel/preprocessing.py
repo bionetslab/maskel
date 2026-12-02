@@ -7,7 +7,7 @@ import math
 import numpy as np
 from scipy import ndimage as ndi
 
-from maskel._utils import _label_compact
+from maskel.utils.arrays import _label_compact
 from maskel.config import PreprocessingConfig
 
 
@@ -20,21 +20,18 @@ def preprocess_binary(
     max_hole_diameter: float = 0.0,
     spacing: tuple[float, ...] | None = None,
 ) -> np.ndarray:
-    """Open, close and fill holes (fitting in a box of *max_hole_diameter*, 0 = any) in *binary*."""
-    if not preprocessing_enabled(opening_radius, closing_iterations, fill_holes):
-        return binary
-
+    """Fill holes (fitting in a box of *max_hole_diameter*, 0 = any), open and close *binary*."""
     dtype = binary.dtype
     result = binary
-    if opening_radius > 0:
-        result = _ball_morphology(result, opening_radius, "opening")
-    if closing_iterations > 0:
-        result = _ball_morphology(result, closing_iterations, "closing")
     if fill_holes:
         filled = ndi.binary_fill_holes(result)
         if max_hole_diameter > 0:
             _keep_small_holes(filled, filled > result, max_hole_diameter, spacing)
         result = filled
+    if opening_radius > 0:
+        result = _ball_morphology(result, opening_radius, "opening")
+    if closing_iterations > 0:
+        result = _ball_morphology(result, closing_iterations, "closing")
     return result.astype(dtype, copy=False)
 
 
@@ -56,18 +53,7 @@ def _keep_small_holes(
 
 
 def _ball_morphology(binary: np.ndarray, radius: int, op: str) -> np.ndarray:
-    """Binary opening or closing with a Euclidean ball of *radius*.
-
-    The array is padded by *radius* with its own edge voxels first. Without
-    padding, scipy treats everything outside the array as background, so
-    the erosion eats up to *radius* voxels into anything touching the array
-    border. Treating the outside as foreground instead (skimage's
-    ``mode="ignore"``) doesn't fit either: objects are processed in tight
-    per-object crops, and it would fill the strip between an object and its
-    crop edge. Repeating the edge voxels does neither - a crop's own 1-voxel
-    background margin stays background, and an object cut off by the real
-    image border continues past it instead of ending there.
-    """
+    """Binary opening or closing with a Euclidean ball of *radius*."""
     footprint = _ball_footprint(binary.ndim, radius)
     padded = np.pad(binary.astype(bool, copy=False), radius, mode="edge")
     if op == "opening":
@@ -87,13 +73,6 @@ def _ball_footprint(ndim: int, radius: int) -> np.ndarray:
     scikit-image at runtime."""
     grid = np.ogrid[(slice(-radius, radius + 1),) * ndim]
     return sum(g**2 for g in grid) <= radius**2
-
-
-def preprocessing_enabled(
-    opening_radius: int, closing_iterations: int, fill_holes: bool
-) -> bool:
-    """True when any preprocessing step is switched on."""
-    return opening_radius > 0 or closing_iterations > 0 or fill_holes
 
 
 def crop_pad(preprocessing: PreprocessingConfig) -> int:

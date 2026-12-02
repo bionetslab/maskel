@@ -8,7 +8,7 @@ Given a 2D or 3D segmentation mask — either a plain binary mask or a multi-obj
 
 1. Optionally preprocesses the binary mask (morphological closing, hole filling)
 2. Thins it to a 1-pixel/voxel skeleton (a fast, Numba-parallelized implementation of Lee et al. 1994 thinning)
-3. Builds a graph over the skeleton (edges = branches between junctions/endpoints; the raw node table before filtering covers every skeleton pixel, degree-2 pass-through points included — see [Node-level features](glossary.md#node-level-features-image_nodescsv))
+3. Builds a graph over the skeleton (edges = branches between junctions/endpoints; the node file covers every skeleton voxel, degree-2 pass-through points included — see [Node-level features](glossary.md#node-level-features-image_nodesh5))
 4. Optionally prunes short spur branches and cleans up ambiguous triangle junctions
 5. Extracts per-branch, per-node, and per-object summary features (length, tortuosity, radius, fractal dimension, ...)
 
@@ -34,7 +34,7 @@ A multi-object instance segmentation map (more than one distinct nonzero label) 
 
 ![Macrophage multi-label output](assets/screenshots/macrophage-2d-output.png)
 
-Every branch, node, and summary row is tagged with the `object_id` it came from, so the per-object rows in `<image>_summary.csv`/`<image>_branches.csv`/`<image>_nodes.csv` stay consistent with the IDs in the original mask. Running `maskel run` on every frame of this video with the same config — tuned on this one example frame — reproducibly extracts these same per-object features across the whole sequence.
+Every branch, node, and summary row is tagged with the `object_id` it came from, so the per-object rows in `<image>_summary.csv`/`<image>_branches.csv`/`<image>_nodes.h5` stay consistent with the IDs in the original mask. Running `maskel run` on every frame of this video with the same config — tuned on this one example frame — reproducibly extracts these same per-object features across the whole sequence.
 
 ## General usage of the CLI
 
@@ -67,11 +67,11 @@ A voxel list is an HDF5 file with the datasets `coords` (global voxel indices), 
 
 `--tile-shape N` (one value, or one per axis) splits the image into tiles that are processed one at a time, so only one tile has to fit in memory. Tiling needs HDF5 input; other formats are always loaded whole, so `--tile-shape` with them is rejected before anything is read. Without `--tile-shape` the whole image is a single tile. Tiled and untiled runs give the same result as long as the halo is large enough.
 
-`--halo N` (one value, or one per axis; default `100`) is how many voxels are read around each tile for the thinning. As a rule of thumb it should be about 2 × the largest vessel radius in voxels, per axis (measured needs were 0.5–2 ×; Lee94 thinning has no strict bound); each finished tile is checked against that rule, and a warning names the tile and the halo it would need, so a long run can be stopped early. Preprocessing adds its own margin on top.
+`--halo N` (one value, or one per axis; default `100`) is how many voxels are read around each tile for the thinning. As a rule of thumb it should be about 4 × the largest vessel radius in voxels, per axis (on 512³ crops of a vessel network, up to 3.1 × was needed to match an untiled run; Lee94 thinning has no strict bound); each finished tile is checked against that rule, and a warning names the tile and the halo it would need, so a long run can be stopped early. Preprocessing adds its own margin on top.
 
-`--tile-shape auto --max-diameter D` sizes the tiles automatically. `D` is the diameter of the largest structure of interest, in `spacing` units (voxels without spacing). The halo is set to 2 × its radius per axis (`D / spacing`), and the tile cores are made proportional to the halo and as large as possible while each read block, at about 8 bytes per voxel, fits into the free memory divided by `--jobs`. With more than one job the cores are made smaller where needed to give about 3 tiles per job, so a worker that finishes early can pick up the next tile, but never below 10 × the halo per axis. The chosen core, halo, tile count and read overhead are printed before the run. `--halo` is not used in this mode, and `--max-diameter` only in this one; `--halo` without `--tile-shape` is rejected as well.
+`--tile-shape auto --max-diameter D` sizes the tiles automatically. `D` is the diameter of the largest structure of interest, in `spacing` units (voxels without spacing). The halo is set to 4 × its radius per axis (`2 × D / spacing`), and the tile cores are made proportional to the halo and as large as possible while each read block, at about 8 bytes per voxel, fits into the free memory divided by `--jobs`. With more than one job the cores are made smaller where needed to give about 3 tiles per job, so a job that finishes early can pick up the next tile, but never below 10 × the halo per axis. The chosen core, halo, tile count and read overhead are printed before the run. `--halo` is not used in this mode, and `--max-diameter` only in this one; `--halo` without `--tile-shape` is rejected as well.
 
-`--jobs N` (`-j`) processes `N` tiles at the same time, each in its own process (HDF5 input only; `0` uses all cores). The result is identical to a serial run. Memory grows by about one tile per job, so `--jobs` and `--tile-shape` together set the memory budget. More jobs than tiles or CPU cores are capped, with a warning. Calling `maskel.skeletonize.skeletonize(..., jobs=N)` from your own script needs the usual `if __name__ == "__main__":` guard, since the workers are started fresh.
+`--jobs N` (`-j`) processes `N` tiles at the same time, each in its own process (HDF5 input only; `0` uses all cores). The result is identical to a serial run. Memory grows by about one tile per job, so `--jobs` and `--tile-shape` together set the memory budget. More jobs than tiles or CPU cores are capped, with a warning. Calling `maskel.skeletonize.skeletonize(..., jobs=N)` from your own script needs the usual `if __name__ == "__main__":` guard, since the jobs are started fresh.
 
 ### Checks before the run
 
@@ -79,7 +79,7 @@ Before any tile is processed, a run stops with an error when `--tile-shape` or `
 
 ### Output
 
-`--out` is a directory that ends up containing the voxel lists and whichever files are enabled under `output` (summary/branch/node CSVs, GraphML/pickle graphs — see Configurable parameters below for exact filenames).
+`--out` is a directory that ends up containing the voxel lists and whichever files are enabled under `output` (summary/branch CSVs, node HDF5, GraphML/pickle graphs — see Configurable parameters below for exact filenames).
 
 ## Configurable parameters
 
@@ -87,12 +87,12 @@ A config JSON has a `schema_version` (currently 8, must match exactly), a top-le
 
 ```json
 {
-  "schema_version": 8,
+  "schema_version": 9,
   "spacing": null,
   "preprocessing": {"opening_radius": 0, "closing_iterations": 0, "fill_holes": false, "max_hole_diameter": 0.0},
   "postprocessing": {"junction_cleanup": false, "cleanup_threshold_factor": 2.5, "prune_spurs": false, "min_spur_length": 10.0, "spur_iterations": 1},
   "feature_extraction": {"summary": true, "branches": false, "nodes": false, "fractal_dimension": false, "radius_features": false},
-  "output": {"write_summary_csv": true, "write_branch_csv": false, "write_node_csv": false, "write_graphml": false, "write_networkx_graph": false, "write_skeleton_mask": false, "write_skeleton_radii": false}
+  "output": {"write_summary_csv": true, "write_branch_csv": false, "write_node_h5": false, "write_graphml": false, "write_networkx_graph": false, "write_skeleton_mask": false, "write_skeleton_radii": false}
 }
 ```
 
@@ -102,7 +102,7 @@ A config JSON has a `schema_version` (currently 8, must match exactly), a top-le
 
 ### Preprocessing
 
-- `preprocessing.fill_holes` (bool, default `false`) — fill holes in the binary segmentation before thinning.
+- `preprocessing.fill_holes` (bool, default `false`) — fill holes in the binary segmentation before thinning. Runs first, before the opening and closing.
 - `preprocessing.max_hole_diameter` (float, default `0`) — when `fill_holes` is true, only holes that fit in a box of this size per side are filled (in physical units once `spacing` is set, pixels otherwise); `0` fills all holes, which only works without tiling.
 - `preprocessing.opening_radius` (int, default `0`) — radius in voxels of the ball (3D) / disk (2D) used for a morphological opening before thinning; `0` disables it. Removes thin bridges, flaps and specks the ball doesn't fit into. Runs before the closing. Same border handling as the closing.
 - `preprocessing.closing_iterations` (int, default `0`) — radius in voxels of the ball (3D) / disk (2D) used for a morphological closing before thinning; `0` disables it. Away from the array border this gives the same result as `skimage.morphology.closing(mask, ball(r))`. At the border, the edge voxels are repeated outward first, so objects touching it are neither eroded nor treated as ending there (skimage instead treats the outside as foreground, which also fills background strips narrower than the radius along the border). (The key keeps its old name for config compatibility; radius 1 equals one iteration of the old cross-shaped closing.)
@@ -119,15 +119,15 @@ A config JSON has a `schema_version` (currently 8, must match exactly), a top-le
 
 - `feature_extraction.summary` (bool, default `true`) — compute per-object summary features, written to `<image>_summary.csv` when `output.write_summary_csv` is also on.
 - `feature_extraction.branches` (bool, default `false`) — extract per-branch features, written to `<image>_branches.csv` when `output.write_branch_csv` is also on.
-- `feature_extraction.nodes` (bool, default `false`) — extract per-node features, written to `<image>_nodes.csv` when `output.write_node_csv` is also on.
+- `feature_extraction.nodes` (bool, default `false`) — extract per-node features, written to `<image>_nodes.h5` when `output.write_node_h5` is also on.
 - `feature_extraction.fractal_dimension` (bool, default `false`) — compute the skeleton's box-counting fractal dimension as a summary feature (see [Glossary](glossary.md)). Forced to `0.0` whenever `spacing` is set and anisotropic.
-- `feature_extraction.radius_features` (bool, default `false`) — report the local radius (distance from each skeleton voxel to the nearest background voxel). Required for every radius/diameter/volume/surface_area feature at every level (object, branch, node).
+- `feature_extraction.radius_features` (bool, default `false`) — report the local radius (distance from each skeleton voxel to the nearest background voxel). Required for every radius/diameter/volume/surface_area feature at the object and branch level.
 
 ### Output settings
 
 - `output.write_summary_csv` (bool, default `true`) — write `<image>_summary.csv`, one row per object.
 - `output.write_branch_csv` (bool, default `false`) — write `<image>_branches.csv` (requires `feature_extraction.branches`).
-- `output.write_node_csv` (bool, default `false`) — write `<image>_nodes.csv` (requires `feature_extraction.nodes`).
+- `output.write_node_h5` (bool, default `false`) — write `<image>_nodes.h5`, every skeleton voxel with its degree (requires `feature_extraction.nodes`).
 - `output.write_graphml` (bool, default `false`) — write the skeleton graph as `<image>_<object_id>_graph.graphml`, one file per object (nodes = graph nodes, edges = branches).
 - `output.write_networkx_graph` (bool, default `false`) — write the same graph as `<image>_<object_id>_graph.pkl`, a pickled `networkx.MultiGraph` — richer than GraphML (keeps NaN values and native Python types) but only readable from Python.
 - `output.write_skeleton_mask` (bool, default `false`) — next to each voxel list, also write its skeleton as a binary image, `<image>_voxels_mask.h5` and `<image>_voxels_post_mask.h5` (one uint8 dataset `skeleton`, 1 on the skeleton, with a `spacing` attribute when set). The whole image is held in memory while writing.

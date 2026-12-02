@@ -1,9 +1,7 @@
 """Skeleton voxel coordinates -> skan graph, without building an image."""
 
 from __future__ import annotations
-
 import itertools
-
 import numpy as np
 from scipy import sparse
 from skan import Skeleton

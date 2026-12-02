@@ -1,6 +1,6 @@
 import numpy as np
 
-from maskel._utils import to_binary
+from maskel.utils.arrays import to_binary
 
 
 class TestToBinary:

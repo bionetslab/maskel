@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from scipy import ndimage as ndi
 
-from maskel._utils import _label_compact
+from maskel.utils.arrays import _label_compact
 from maskel.config import PreprocessingConfig
 from maskel.preprocessing import preprocess_binary, preprocessing_margin
 
@@ -173,7 +173,7 @@ class TestPreprocessBinaryNoOp:
 
 class TestLabelCompact:
     """`_label_compact` tries a smaller label dtype before falling back to
-    scipy's default - see its docstring in maskel/_utils.py for why.
+    scipy's default - see its docstring in maskel/utils/arrays.py for why.
     """
 
     def test_matches_default_label_dtype(self):

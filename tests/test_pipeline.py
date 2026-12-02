@@ -1,4 +1,6 @@
+import math
 import warnings
+from pathlib import Path
 
 import h5py
 import numpy as np
@@ -17,8 +19,10 @@ from maskel.features import analyze
 from maskel.io.voxels import read_voxels
 from maskel.pipeline import run
 from maskel.postprocessing import postprocess
-from maskel.skeletonize import TILE_BYTES_PER_VOXEL, skeletonize
+from maskel.skeletonize import HALO_PER_RADIUS, TILE_BYTES_PER_VOXEL, skeletonize
 from maskel.tiling import TileGrid
+
+DATA = Path(__file__).parent / "data"
 
 
 def _blobs(shape, seed=0, threshold=0.55):
@@ -26,15 +30,18 @@ def _blobs(shape, seed=0, threshold=0.55):
     return (ndi.gaussian_filter(rng.random(shape), 2) > threshold).astype(np.uint8)
 
 
-def _instances(shape, seed=0):
-    labels, _ = ndi.label(_blobs(shape, seed))
+def _instances(shape, seed=0, threshold=0.55):
+    labels, _ = ndi.label(_blobs(shape, seed, threshold))
     return labels.astype(np.uint16) * 3  # label values need not be consecutive
 
 
+# Dense 3D test volume: ~28% foreground, objects crossing tile borders and corners
+_DENSE = {"shape": (24, 40, 40), "seed": 2, "threshold": 0.51}
+
+
 def _same(a, b):
-    for name in ("coords", "label", "labels", "mask_voxels", "crop_voxels"):
+    for name in ("coords", "radius", "label", "labels", "mask_voxels", "crop_voxels"):
         np.testing.assert_array_equal(getattr(a, name), getattr(b, name))
-    np.testing.assert_allclose(a.radius, b.radius)
 
 
 class TestTileGrid:
@@ -110,13 +117,20 @@ class TestSkeletonize:
             PreprocessingConfig(),
             PreprocessingConfig(opening_radius=1, closing_iterations=1),
             PreprocessingConfig(fill_holes=True, max_hole_diameter=3.0),
+            PreprocessingConfig(
+                fill_holes=True,
+                max_hole_diameter=3.0,
+                opening_radius=1,
+                closing_iterations=1,
+            ),
         ],
     )
     @pytest.mark.parametrize("make", [_blobs, _instances])
     def test_tiled_matches_one_tile(self, preprocessing, make):
-        mask = make((24, 40, 40), seed=2)
+        mask = make(**_DENSE)
         spacing = (2.0, 1.0, 1.0)
         whole = skeletonize(mask, preprocessing, spacing=spacing)
+        assert len(whole.coords) > 300  # keeps the comparison from becoming trivial
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             tiled = skeletonize(
@@ -124,9 +138,36 @@ class TestSkeletonize:
             )
         _same(whole, tiled)
 
+    @pytest.mark.parametrize(
+        "preprocessing",
+        [
+            PreprocessingConfig(),
+            PreprocessingConfig(
+                fill_holes=True,
+                max_hole_diameter=3.0,
+                opening_radius=1,
+                closing_iterations=1,
+            ),
+        ],
+    )
+    # 512^3 crops of SurpriseGame/WT/wt.h5, named by their start (z, y, x)
+    @pytest.mark.parametrize(
+        "path", sorted(DATA.glob("wt_*.h5")), ids=lambda p: p.stem
+    )
+    @pytest.mark.filterwarnings("ignore:halo")
+    def test_tiled_matches_one_tile_on_real_data(self, path, preprocessing):
+        with h5py.File(path, "r") as f:
+            mask = f["data"][()]
+        whole = skeletonize(mask, preprocessing)
+        assert len(whole.coords) > 20000
+        # the halo the rule asks for must be enough for an identical result
+        halo = math.ceil(HALO_PER_RADIUS * whole.radius.max())
+        tiled = skeletonize(mask, preprocessing, tile_shape=128, halo=halo)
+        _same(whole, tiled)
+
     @pytest.mark.filterwarnings("ignore:halo", "ignore:Largest radius")
     def test_parallel_tiles_match_serial(self, tmp_path):
-        mask = _instances((24, 40, 40), seed=2)
+        mask = _instances(**_DENSE)
         with h5py.File(tmp_path / "mask.h5", "w") as f:
             f["mask"] = mask
         preprocessing = PreprocessingConfig(closing_iterations=1)
@@ -173,20 +214,21 @@ class TestSkeletonize:
 
     @pytest.mark.filterwarnings("ignore:halo")
     def test_auto_tiling_matches_one_tile(self, monkeypatch):
-        mask = _instances((24, 40, 40), seed=2)
+        # wider than _DENSE so that several tiles fit beside a halo of 20
+        mask = _instances(**{**_DENSE, "shape": (24, 96, 96)})
         spacing = (2.0, 1.0, 1.0)
         whole = skeletonize(mask, PreprocessingConfig(), spacing=spacing)
-        # room for 20,000 voxels per tile: several tiles of this mask
+        # room for 100,000 voxels per tile: several tiles of this mask
         monkeypatch.setattr(
             "psutil.virtual_memory",
-            lambda: type("Mem", (), {"available": TILE_BYTES_PER_VOXEL * 20000})(),
+            lambda: type("Mem", (), {"available": TILE_BYTES_PER_VOXEL * 100000})(),
         )
         tiled = skeletonize(
             mask,
             PreprocessingConfig(),
             spacing=spacing,
             tile_shape="auto",
-            max_diameter=6,
+            max_diameter=10,  # largest radius in the mask is 5
         )
         _same(whole, tiled)
 
@@ -219,20 +261,50 @@ class TestAnalyze:
         def tables(m):
             voxels = skeletonize(m, PreprocessingConfig())
             (result,) = analyze(postprocess(voxels, PostprocessingConfig()), features)
-            return pd.DataFrame(result.branch_records), pd.DataFrame(
-                result.node_records
-            )
+            return pd.DataFrame(result.branch_records), result.nodes
 
         branches, nodes = tables(mask)
         branches2, nodes2 = tables(shifted)
-        np.testing.assert_array_equal(
-            branches2["image-coord-src-1"], branches["image-coord-src-1"] + 30
-        )
-        np.testing.assert_array_equal(nodes2["coord_0"], nodes["coord_0"] + 20)
+        np.testing.assert_array_equal(nodes2["coords"], nodes["coords"] + [20, 30])
         np.testing.assert_allclose(
             branches2["branch-distance"], branches["branch-distance"]
         )
         np.testing.assert_allclose(nodes2["radius"], nodes["radius"])
+        np.testing.assert_array_equal(nodes2["degree"], nodes["degree"])
+
+    def test_branch_table_columns_in_order(self):
+        features = FeatureConfig(branches=True)
+        voxels = skeletonize(_blobs((40, 40)), PreprocessingConfig())
+        (result,) = analyze(voxels, features)
+        assert list(result.branch_records[0]) == [
+            "object_id",
+            "skeleton-id",
+            "node-id-src",
+            "node-id-dst",
+            "branch-type",
+            "branch-distance",
+            "euclidean-distance",
+            "tortuosity",
+            "straightness",
+        ]
+
+    def test_summary_columns_in_order(self):
+        features = FeatureConfig(radius_features=True)
+        voxels = skeletonize(_blobs((40, 40)), PreprocessingConfig())
+        (result,) = analyze(voxels, features)
+        keys = list(result.summary)
+        assert keys[:3] == ["object_id", "num_nodes", "num_edges"]
+        assert keys[-6:-2] == ["mean_radius", "std_radius", "min_radius", "max_radius"]
+        assert not any("diameter" in key for key in keys)
+
+    def test_nodes_are_the_voxels_with_degree_and_scaled_coords(self):
+        voxels = skeletonize(_blobs((40, 40)), PreprocessingConfig(), spacing=(2.0, 0.5))
+        (result,) = analyze(voxels, FeatureConfig(nodes=True))
+        np.testing.assert_array_equal(result.nodes["coords"], voxels.coords)
+        np.testing.assert_allclose(
+            result.nodes["coords_scaled"], voxels.coords * [2.0, 0.5]
+        )
+        np.testing.assert_array_equal(result.nodes["degree"], result.graph.degrees)
 
     def test_one_result_per_label_with_its_id(self):
         mask = _instances((48, 48))

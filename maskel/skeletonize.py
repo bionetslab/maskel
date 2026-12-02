@@ -1,7 +1,6 @@
 """Stage 1: mask -> voxel list, tile by tile and label by label."""
 
 from __future__ import annotations
-
 import math
 import multiprocessing as mp
 import os
@@ -10,27 +9,26 @@ from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-
 import numpy as np
 import psutil
 from scipy import ndimage as ndi
-
 from maskel.config import PreprocessingConfig
 from maskel.io.images import open_hdf5
 from maskel.io.voxels import VoxelList
 from maskel.preprocessing import crop_pad, preprocess_binary, preprocessing_margin
-from maskel.progress import ProgressReporter
+from maskel.utils.progress import ProgressReporter
 from maskel.radii import skeleton_radii
 from maskel.thin import lee94_thin
 from maskel.tiling import DEFAULT_HALO, Tile, TileGrid, per_axis
 
+
 # Halo the thinning needs per voxel of radius.
-HALO_PER_RADIUS = 2
+HALO_PER_RADIUS = 4
 
 # Peak memory of one tile beyond its input block
 TILE_BYTES_PER_VOXEL = 8
 
-# Tiles per job auto tiling aims for, so idle workers can pick up the next tile
+# Tiles per job auto tiling aims for, so idle jobs can pick up the next tile
 TILES_PER_JOB = 3
 
 # Smallest auto core per voxel of padding; below it the halo overhead outweighs balancing
@@ -188,45 +186,47 @@ def _tile_results(
             yield tile, _skeletonize_tile(np.asarray(image[tile.read]), tile, *args)
         return
 
-    threads = max(1, (os.cpu_count() or 1) // jobs)
+    threads = max(1, (os.cpu_count() or 1) // jobs)  # Numba threads per job
     pool = ProcessPoolExecutor(
-        jobs,
-        mp_context=mp.get_context("spawn"),
-        initializer=_init_worker,
+        jobs,  # job processes, each takes tiles from a shared queue
+        mp_context=mp.get_context("spawn"),  # fresh interpreters, safe with h5py and Numba
+        initializer=_init_job,  # runs once per job: open input, set threads
         initargs=(*source, threads),
     )
+    # One task per tile
     futures = {
-        pool.submit(_skeletonize_tile_in_worker, tile, *args): tile for tile in grid
+        pool.submit(_skeletonize_tile_in_job, tile, *args): tile for tile in grid
     }
     try:
+        # Yield results as tiles finish, in no particular order
         for future in as_completed(futures):
-            yield futures[future], future.result()
+            yield futures[future], future.result()  # tile, result of _skeletonize_tile_in_job = (parts, stats)
     except BaseException:
-        # A failed tile or Ctrl-C: stop the other workers instead of waiting.
-        workers = mp.active_children()
+        # A failed tile or Ctrl-C: stop all other jobs instead of waiting.
+        processes = mp.active_children()
         pool.shutdown(wait=False, cancel_futures=True)
-        for worker in workers:
-            worker.kill()
+        for process in processes:
+            process.kill()
         raise
-    pool.shutdown()
+    pool.shutdown()  # all tiles done: let the jobs exit
 
 
-_worker_file = _worker_image = None
+_job_file = _job_image = None
 
 
-def _init_worker(path: Path, dataset: str | None, threads: int) -> None:
-    """Open the input once per worker and share the cores between workers."""
-    global _worker_file, _worker_image
+def _init_job(path: Path, dataset: str | None, threads: int) -> None:
+    """Open the input once per job and share the cores between jobs."""
+    global _job_file, _job_image
     import numba
 
     numba.set_num_threads(min(threads, numba.config.NUMBA_NUM_THREADS))
-    # Kept open for the worker's lifetime; it exits when the pool shuts down.
-    _worker_file, _worker_image = open_hdf5(path, dataset)
+    # Kept open for the job's lifetime; it exits when the pool shuts down.
+    _job_file, _job_image = open_hdf5(path, dataset)
 
 
-def _skeletonize_tile_in_worker(tile: Tile, *args) -> tuple[list, dict]:
-    """`_skeletonize_tile` on a block read from the worker's input."""
-    return _skeletonize_tile(np.asarray(_worker_image[tile.read]), tile, *args)
+def _skeletonize_tile_in_job(tile: Tile, *args) -> tuple[list, dict]:
+    """`_skeletonize_tile` on a block read from the job's input."""
+    return _skeletonize_tile(np.asarray(_job_image[tile.read]), tile, *args)
 
 
 def _skeletonize_tile(
@@ -236,7 +236,22 @@ def _skeletonize_tile(
     spacing: tuple[float, ...] | None,
     tiled: bool,
 ) -> tuple[list[tuple[np.ndarray, np.ndarray, np.ndarray]], dict[int, tuple]]:
-    """Skeleton voxels (coords, radius, label) and per-label statistics of *tile*'s core."""
+    """Skeleton voxels (coords, radius, label) and per-label statistics of *tile*'s core.
+
+    Args:
+        block: label image of *tile*'s read region (core plus halo and margin).
+        tile: image position of *block* (``tile.read``) and its core (``tile.core``).
+        preprocessing: mask cleanup applied to each label before thinning.
+        spacing: voxel size per axis (radii, preprocessing), or None for unit voxels.
+        tiled: whether there are several tiles; then a label filling its block fails.
+
+    Returns:
+        parts: one (coords, radius, label) array triple per non-empty label mask,
+            holding only its skeleton voxels in the core, in image coordinates.
+        stats: label -> (preprocessed foreground count in the core, core bounding
+            box start, stop in image coordinates) for every label in the core.
+    """
+    # Integer labels are needed by find_objects and the label comparison
     if not np.issubdtype(block.dtype, np.integer):
         block = block.astype(np.int64)
     core = tile.core_in_read
@@ -244,20 +259,27 @@ def _skeletonize_tile(
     core_lo = np.array([s.start for s in core])
     core_hi = np.array([s.stop for s in core])
 
+    # Per label: bounding box in the core (None if absent) and in the whole block
     in_core = ndi.find_objects(block[core])
     boxes = ndi.find_objects(block)
     pad = crop_pad(preprocessing)
     parts = []
     stats = {}  # label -> (mask voxels, bbox start, bbox stop) in the core
+
+    # For each label within core
     for index, core_box in enumerate(in_core):
         if core_box is None:
             continue
         label = index + 1
+
+        # Crop the label's block box, padded for preprocessing
         crop = tuple(
             slice(max(s.start - pad, 0), min(s.stop + pad, n))
             for s, n in zip(boxes[index], block.shape, strict=True)
         )
         crop_start = np.array([s.start for s in crop])
+
+        # Apply pre-processing to this crop
         binary = preprocess_binary(
             (block[crop] == label).astype(np.uint8),
             opening_radius=preprocessing.opening_radius,
@@ -272,12 +294,14 @@ def _skeletonize_tile(
             slice(max(lo - c, 0), max(hi - c, 0))
             for lo, hi, c in zip(core_lo, core_hi, crop_start, strict=True)
         )
+        # Used in Phase 3 s.t. the tiles do not have to be read again
         stats[label] = (
             int(np.count_nonzero(binary[core_in_crop])),
             read_start + core_lo + [s.start for s in core_box],
             read_start + core_lo + [s.stop for s in core_box],
         )
 
+        # Preprocessing may remove the label entirely: nothing to thin
         if not binary.any():
             continue
         if tiled and binary.all():
@@ -286,10 +310,16 @@ def _skeletonize_tile(
                 f"Label {label} fills its whole block {binary.shape}; "
                 "increase the halo or the tile size."
             )
+
+        # Thin the whole crop, halo included, and measure each skeleton voxel's radius
         coords = np.argwhere(lee94_thin(binary))
         radius = skeleton_radii(binary, coords, spacing)
+
+        # Crop to block coordinates, then keep only skeleton voxels inside the core
         coords += crop_start
         keep = np.all((coords >= core_lo) & (coords < core_hi), axis=1)
+
+        # Store them in image coordinates, tagged with their label
         parts.append(
             (
                 coords[keep] + read_start,
@@ -297,6 +327,7 @@ def _skeletonize_tile(
                 np.full(int(keep.sum()), label, np.int64),
             )
         )
+
     return parts, stats
 
 

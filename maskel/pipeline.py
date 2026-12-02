@@ -4,9 +4,6 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
-
-import numpy as np
-
 from maskel.config import PipelineConfig
 from maskel.features import analyze
 from maskel.io.images import HDF5_EXTENSIONS, open_image
@@ -19,8 +16,9 @@ from maskel.io.voxels import (
     write_voxels,
 )
 from maskel.postprocessing import postprocess
-from maskel.progress import format_duration
+from maskel.utils.progress import format_duration
 from maskel.skeletonize import skeletonize
+
 
 SKELETON_SUFFIX = "_voxels"
 POSTPROCESSED_SUFFIX = "_voxels_post"
@@ -95,11 +93,7 @@ def run_skeletonize(
             jobs=jobs,
             source=(Path(input_path), dataset) if is_hdf5 else None,
         )
-    with_skeleton = len(np.unique(voxels.label))
-    _report(
-        f"Skeletonized in {_since(start)}: {len(voxels.coords):,} skeleton voxels "
-        f"in {with_skeleton:,} of {len(voxels.labels):,} label(s)."
-    )
+    _report(f"Skeletonized in {_since(start)}: {len(voxels.coords):,} skeleton voxels")
     voxels.attrs = {"stage": "skeletonize", "source": str(input_path)}
     _write(voxels, out_dir, name + SKELETON_SUFFIX, config)
     return voxels
@@ -136,7 +130,7 @@ def run_features(
             yield result
 
     features = counted(analyze(voxels, config.feature_extraction))
-    written = write_features(out_dir, name, features, config.output)
+    written = write_features(out_dir, name, features, config.output, voxels)
     _report(
         f"Extracted features in {_since(start)}: {counts['labels']:,} of "
         f"{len(voxels.labels):,} label(s) with a graph, {counts['branches']:,} branches."

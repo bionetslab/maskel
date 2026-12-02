@@ -1,12 +1,10 @@
 """The voxel list: a skeleton as coordinates, radii and labels, stored in HDF5."""
 
 from __future__ import annotations
-
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-
 import h5py
 import numpy as np
 
@@ -85,6 +83,21 @@ def write_voxels(path: Path | str, voxels: VoxelList) -> None:
             f.attrs["spacing"] = voxels.spacing
         for key, value in voxels.attrs.items():
             f.attrs[key] = json.dumps(value)
+
+
+def write_nodes(
+    path: Path | str,
+    nodes: list[dict[str, np.ndarray]],
+    shape: tuple[int, ...],
+    spacing: tuple[float, ...] | None,
+) -> None:
+    """Write the per-label node arrays *nodes*, concatenated, to an HDF5 file at *path*."""
+    with h5py.File(path, "w") as f:
+        for key in nodes[0]:
+            f[key] = np.concatenate([n[key] for n in nodes])
+        f.attrs["shape"] = shape
+        if spacing is not None:
+            f.attrs["spacing"] = spacing
 
 
 def write_skeleton_mask(path: Path | str, voxels: VoxelList) -> None:

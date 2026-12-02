@@ -36,10 +36,29 @@ __all__ = [
     "fractal_dimension",
 ]
 
+# Columns of the branch table, in order: identity, geometry, radius
+_BRANCH_COLUMNS = (
+    "object_id",
+    "skeleton-id",
+    "node-id-src",
+    "node-id-dst",
+    "branch-type",
+    "branch-distance",
+    "euclidean-distance",
+    "tortuosity",
+    "straightness",
+    "mean_radius",
+    "std_radius",
+    "min_radius",
+    "max_radius",
+    "volume",
+    "surface_area",
+)
+
 
 @dataclass
 class LabelFeatures:
-    """Graph, branch table and feature records of one label."""
+    """Graph, branch table, feature records and node arrays of one label."""
 
     object_id: int
     graph: Skeleton
@@ -47,7 +66,7 @@ class LabelFeatures:
     radius: np.ndarray | None
     summary: dict[str, float]
     branch_records: list[dict[str, object]]
-    node_records: list[dict[str, object]]
+    nodes: dict[str, np.ndarray] | None
 
 
 def analyze(voxels: VoxelList, features: FeatureConfig) -> Iterator[LabelFeatures]:
@@ -106,22 +125,16 @@ def _analyze_label(
             radius_stats=stats,
             spacing=spacing,
         )
-        summary["object_id"] = part.label
+        summary = {"object_id": part.label, **summary}
 
     branch_records = []
     if features.branches:
-        branch_records = [
-            {**row, "object_id": part.label}
-            for row in branch_data.to_dict(orient="records")
-        ]
+        table = branch_data.assign(object_id=part.label)
+        columns = [c for c in _BRANCH_COLUMNS if c in table]
+        branch_records = table[columns].to_dict(orient="records")
 
-    node_records = []
-    if features.nodes:
-        node_records = [
-            {**row, "object_id": part.label}
-            for row in extract_node_features(graph, branch_data, radius=radius)
-        ]
+    nodes = extract_node_features(graph, part, spacing) if features.nodes else None
 
     return LabelFeatures(
-        part.label, graph, branch_data, radius, summary, branch_records, node_records
+        part.label, graph, branch_data, radius, summary, branch_records, nodes
     )

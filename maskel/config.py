@@ -8,7 +8,7 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
-CONFIG_SCHEMA_VERSION = 8
+CONFIG_SCHEMA_VERSION = 9
 
 _BLOCKS = ("preprocessing", "postprocessing", "feature_extraction", "output")
 
@@ -34,7 +34,7 @@ def _from_dict(cls, data: dict[str, Any]):
 # error a misconfigured "requires X" combination should be.
 _OUTPUT_REQUIRES_FEATURE = {
     "write_branch_csv": "branches",
-    "write_node_csv": "nodes",
+    "write_node_h5": "nodes",
 }
 
 
@@ -109,7 +109,7 @@ class OutputConfig:
 
     write_summary_csv: bool = True
     write_branch_csv: bool = False
-    write_node_csv: bool = False
+    write_node_h5: bool = False
     write_graphml: bool = False
     write_networkx_graph: bool = False
     write_skeleton_mask: bool = False

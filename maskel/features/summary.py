@@ -16,34 +16,30 @@ def compute_tortuosity(lengths: np.ndarray, euclidean: np.ndarray) -> np.ndarray
     return tortuosity
 
 
-_EMPTY_FEATURES: dict[str, float] = {
-    "num_nodes": 0.0,
-    "num_edges": 0.0,
-    "num_endpoints": 0.0,
-    "num_bifurcations": 0.0,
+_EMPTY_FEATURES: dict[str, float | int] = {
+    "num_nodes": 0,
+    "num_edges": 0,
+    "num_endpoints": 0,
+    "num_bifurcations": 0,
+    "mean_degree": 0.0,
+    "max_degree": 0,
+    "num_components": 0,
     "total_length": 0.0,
     "mean_length": 0.0,
     "std_length": 0.0,
-    "max_length": 0.0,
     "min_length": 0.0,
+    "max_length": 0.0,
+    "hgu": 0.0,
     "mean_tortuosity": 0.0,
     "std_tortuosity": 0.0,
-    "num_components": 0.0,
-    "mean_degree": 0.0,
-    "max_degree": 0.0,
     "fractal_dimension": 0.0,
     "fractal_dimension_r2": 0.0,
-    "hgu": 0.0,
+    "mask_area": 0.0,
+    "mask_area_fraction": 0.0,
     "mean_radius": 0.0,
     "std_radius": 0.0,
     "min_radius": 0.0,
     "max_radius": 0.0,
-    "mean_diameter": 0.0,
-    "std_diameter": 0.0,
-    "min_diameter": 0.0,
-    "max_diameter": 0.0,
-    "mask_area": 0.0,
-    "mask_area_fraction": 0.0,
     "mean_segment_volume": 0.0,
     "mean_surface_area": 0.0,
 }
@@ -54,10 +50,6 @@ _RADIUS_STATS_DEFAULTS: dict[str, float] = {
     "std_radius": 0.0,
     "min_radius": 0.0,
     "max_radius": 0.0,
-    "mean_diameter": 0.0,
-    "std_diameter": 0.0,
-    "min_diameter": 0.0,
-    "max_diameter": 0.0,
     "mean_segment_volume": 0.0,
     "mean_surface_area": 0.0,
 }
@@ -71,7 +63,7 @@ def extract_summary_features(
     fractal: tuple[float, float] = (0.0, 0.0),
     radius_stats: dict[str, float] | None = None,
     spacing: tuple[float, ...] | None = None,
-) -> dict[str, float]:
+) -> dict[str, float | int]:
     """Topology, length, tortuosity, mask and radius statistics of one label's branch table."""
     if branch_data.empty:
         return dict(_EMPTY_FEATURES)
@@ -97,7 +89,7 @@ def extract_summary_features(
     num_endpoints = int(np.count_nonzero(node_degrees == 1))
     num_bifurcations = int(np.count_nonzero(node_degrees >= 3))
     mean_degree = float(np.mean(node_degrees)) if node_degrees.size else 0.0
-    max_degree = float(np.max(node_degrees)) if node_degrees.size else 0.0
+    max_degree = int(np.max(node_degrees)) if node_degrees.size else 0
 
     node_to_index = {node: idx for idx, node in enumerate(unique_nodes)}
     src_idx = np.fromiter((node_to_index[src] for src in src_nodes), dtype=np.int64)
@@ -150,23 +142,23 @@ def extract_summary_features(
     }
 
     return {
-        "num_nodes": float(num_nodes),
-        "num_edges": float(num_edges),
-        "num_endpoints": float(num_endpoints),
-        "num_bifurcations": float(num_bifurcations),
+        "num_nodes": num_nodes,
+        "num_edges": num_edges,
+        "num_endpoints": num_endpoints,
+        "num_bifurcations": num_bifurcations,
+        "mean_degree": mean_degree,
+        "max_degree": max_degree,
+        "num_components": num_components,
         "total_length": total_length,
         "mean_length": mean_length,
         "std_length": std_length,
-        "max_length": max_length,
         "min_length": min_length,
+        "max_length": max_length,
+        "hgu": hgu,
         "mean_tortuosity": mean_tortuosity,
         "std_tortuosity": std_tortuosity,
-        "num_components": float(num_components),
-        "mean_degree": mean_degree,
-        "max_degree": max_degree,
         "fractal_dimension": fd,
         "fractal_dimension_r2": fd_r2,
-        "hgu": hgu,
         "mask_area": mask_area,
         "mask_area_fraction": mask_area_fraction,
         **radius,
