@@ -80,6 +80,7 @@ class TestStageCommands:
     def test_run_writes_everything(self, tmp_path, monkeypatch):
         _write_mask(tmp_path / "cross.h5")
         argv = ["run", "--input", tmp_path / "cross.h5", "--out", tmp_path / "out"]
+        argv += ["--tile-shape", "24", "--halo", "16"]
         assert _main(monkeypatch, *argv) == 0
         names = {p.name for p in (tmp_path / "out").iterdir()}
         assert names == {
@@ -108,12 +109,19 @@ class TestStageCommands:
         with pytest.raises(ValueError, match="No input files"):
             _main(monkeypatch, *argv)
 
-    def test_run_several_inputs_in_parallel(self, tmp_path, monkeypatch):
+    def test_run_with_auto_tiles(self, tmp_path, monkeypatch):
+        _write_mask(tmp_path / "cross.h5")
+        argv = ["run", "--input", tmp_path / "cross.h5", "--out", tmp_path / "out"]
+        argv += ["--tile-shape", "auto", "--max-diameter", "4"]
+        assert _main(monkeypatch, *argv) == 0
+        assert (tmp_path / "out" / "cross_voxels.h5").is_file()
+
+    def test_run_tiles_several_inputs_in_parallel(self, tmp_path, monkeypatch):
         for name in ("one", "two"):
             _write_mask(tmp_path / f"{name}.h5")
         out = tmp_path / "out"
         argv = ["run", "--input", tmp_path / "one.h5", tmp_path / "t*.h5"]
-        argv += ["--out", out, "--jobs", "2"]
+        argv += ["--out", out, "--tile-shape", "24", "--halo", "16", "--jobs", "2"]
         assert _main(monkeypatch, *argv) == 0
         assert (out / "one_summary.csv").is_file()
         assert (out / "two_summary.csv").is_file()

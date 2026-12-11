@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import glob
 import os
-import sys
 from pathlib import Path
 
 from maskel.config import PipelineConfig, load_pipeline_config
@@ -27,15 +26,9 @@ def add_parsers(subparsers: argparse._SubParsersAction) -> None:
         action="store_true",
         help="Recursively search directories for supported image files.",
     )
-    run.add_argument(
-        "--jobs",
-        "-j",
-        type=int,
-        default=1,
-        help="Images processed in parallel (0 = all CPU cores).",
-    )
     _add_dataset_arg(run)
     _add_spacing_arg(run)
+    _add_tiling_args(run)
     _add_common_args(run)
     run.set_defaults(handler=run_all)
 
@@ -47,6 +40,7 @@ def add_parsers(subparsers: argparse._SubParsersAction) -> None:
     )
     _add_dataset_arg(skeletonize)
     _add_spacing_arg(skeletonize)
+    _add_tiling_args(skeletonize)
     _add_common_args(skeletonize)
     skeletonize.set_defaults(handler=run_skeletonize)
 
@@ -85,6 +79,46 @@ def _add_spacing_arg(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_tiling_args(parser: argparse.ArgumentParser) -> None:
+    """Arguments that split an image into tiles."""
+    parser.add_argument(
+        "--tile-shape",
+        nargs="+",
+        default=None,
+        metavar="N",
+        help="Tile core size, one value or one per axis, or 'auto' to size tiles "
+        "from free memory, --max-diameter and --jobs (about 3 tiles per job; HDF5 "
+        "input only). Omit for a single "
+        "tile covering the whole image.",
+    )
+    parser.add_argument(
+        "--halo",
+        nargs="+",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Voxels read beyond each tile core for the thinning, one value or "
+        "one per axis (default 100). Roughly 4x the largest radius in voxels. "
+        "Not with --tile-shape auto.",
+    )
+    parser.add_argument(
+        "--max-diameter",
+        type=float,
+        default=None,
+        metavar="D",
+        help="Largest structure diameter, in spacing units (voxels without "
+        "spacing); required with --tile-shape auto, which sets the halo from it.",
+    )
+    parser.add_argument(
+        "--jobs",
+        "-j",
+        type=int,
+        default=1,
+        help="Tiles processed in parallel (HDF5 input only; 0 = all cores). "
+        "Memory grows with each job by about one tile.",
+    )
+
+
 def _add_common_args(parser: argparse.ArgumentParser) -> None:
     """Arguments every command takes."""
     parser.add_argument("--config", default=None, help="Pipeline config JSON.")
@@ -99,6 +133,25 @@ def _config(args: argparse.Namespace) -> PipelineConfig:
     if getattr(args, "spacing", None) is not None:
         config.spacing = tuple(args.spacing)
     return config
+
+
+def _tiling(args: argparse.Namespace) -> dict:
+    """Tiling keyword arguments from --tile-shape, --halo, --max-diameter and --jobs."""
+
+    def unpack(values):
+        return values[0] if len(values) == 1 else tuple(values)
+
+    tile_shape = args.tile_shape
+    if tile_shape is not None and tile_shape != ["auto"]:
+        tile_shape = unpack([int(v) for v in tile_shape])
+    return {
+        "dataset": args.dataset,
+        "tile_shape": "auto" if tile_shape == ["auto"] else tile_shape,
+        "halo": None if args.halo is None else unpack(args.halo),
+        "max_diameter": args.max_diameter,
+        "progress": "auto",
+        "jobs": (os.cpu_count() or 1) if args.jobs == 0 else args.jobs,
+    }
 
 
 def _discover_input_paths(inputs: list[str], recursive: bool) -> list[Path]:
@@ -142,66 +195,13 @@ def run_all(args: argparse.Namespace) -> int:
     paths = _discover_input_paths(args.input, args.recursive)
     if not paths:
         raise ValueError("No input files found. Check --input and --recursive.")
-    jobs = (os.cpu_count() or 1) if args.jobs == 0 else args.jobs
-    if jobs < 1:
-        raise ValueError("--jobs must be 0 (auto) or a positive integer")
     out_dir = Path(args.out)
-    tasks = [
-        (path, out_dir, config, {"name": name, "dataset": args.dataset})
-        for path, name in zip(paths, _unique_names(paths), strict=True)
-    ]
-
-    if jobs == 1:
-        for index, (path, *rest, kwargs) in enumerate(tasks, 1):
-            print(f"[{index}/{len(tasks)}] {path.name}", flush=True)
-            run(path, *rest, **kwargs)
-    else:
-        _run_parallel(tasks, jobs)
+    names = _unique_names(paths)
+    for index, (path, name) in enumerate(zip(paths, names, strict=True), 1):
+        print(f"[{index}/{len(paths)}] {path.name}", flush=True)
+        run(path, out_dir, config, name=name, **_tiling(args))
     print(f"Processed {len(paths)} image(s). Outputs written to '{out_dir}'.")
     return 0
-
-
-def _run_parallel(tasks: list[tuple], jobs: int) -> None:
-    """Run `maskel.pipeline.run` on every task in *jobs* processes; fail listing every failed image."""
-    import multiprocessing as mp
-    from concurrent.futures import ProcessPoolExecutor, as_completed
-
-    from maskel.pipeline import run
-
-    total = len(tasks)
-    print(f"Spawning {jobs} worker processes...", flush=True)
-    pool = ProcessPoolExecutor(jobs, mp_context=mp.get_context("spawn"))
-    futures = {
-        pool.submit(run, path, *rest, **kwargs): (index, path.name)
-        for index, (path, *rest, kwargs) in enumerate(tasks, 1)
-    }
-    errors = []
-    try:
-        for future in as_completed(futures):
-            index, name = futures[future]
-            try:
-                future.result()
-                print(f"[{index}/{total}] {name}", flush=True)
-            except Exception as exc:  # noqa: BLE001
-                print(
-                    f"[{index}/{total}] {name} FAILED: {exc}",
-                    file=sys.stderr,
-                    flush=True,
-                )
-                errors.append((index, name, exc))
-    except BaseException:
-        # Ctrl-C: stop all workers instead of waiting for them.
-        workers = mp.active_children()
-        pool.shutdown(wait=False, cancel_futures=True)
-        for worker in workers:
-            worker.kill()
-        raise
-    pool.shutdown()
-    if errors:
-        failures = "\n".join(
-            f"  [{i}/{total}] {name}: {exc}" for i, name, exc in errors
-        )
-        raise RuntimeError(f"{len(errors)}/{total} image(s) failed:\n{failures}")
 
 
 def run_skeletonize(args: argparse.Namespace) -> int:
@@ -210,7 +210,7 @@ def run_skeletonize(args: argparse.Namespace) -> int:
 
     path = Path(args.input)
     pipeline.run_skeletonize(
-        path, Path(args.out), _config(args), path.stem, dataset=args.dataset
+        path, Path(args.out), _config(args), path.stem, **_tiling(args)
     )
     return 0
 

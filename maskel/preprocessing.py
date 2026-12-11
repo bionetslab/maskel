@@ -68,3 +68,10 @@ def _ball_footprint(ndim: int, radius: int) -> np.ndarray:
 def crop_pad(preprocessing: PreprocessingConfig) -> int:
     """Background voxels kept around each label's bounding box: 1 plus the ball steps' reach."""
     return 1 + 2 * preprocessing.opening_radius + 2 * preprocessing.closing_radius
+
+
+def preprocessing_margin(
+    preprocessing: PreprocessingConfig, ndim: int
+) -> tuple[int, ...]:
+    """Voxels per axis by which preprocessing near a block edge can differ from the whole image."""
+    return (2 * preprocessing.opening_radius + 2 * preprocessing.closing_radius,) * ndim

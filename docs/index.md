@@ -63,9 +63,21 @@ A voxel list is an HDF5 file with the datasets `coords` (global voxel indices), 
 
 `maskel run --input` takes one or more image files, directories or glob patterns. Supported files are `.h5`/`.hdf5` (pick the dataset with `--dataset` when a file holds more than one), `.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`, `.bmp`, `.npy` and `.mhd`; other files are skipped. Directories are searched for these files, and with `--recursive` their subdirectories too. Each image is either a plain binary segmentation mask or a multi-object instance segmentation map (see Examples above for how the latter is handled). Output files are named after each image's file stem; a repeated stem gets `_2`, `_3`, ... appended.
 
-`--jobs N` (`-j`) processes `N` images at the same time, each in its own process (`0` uses all cores). With more than one job, every image is attempted and the failed ones are listed at the end.
+`--spacing` (one value per axis) overrides the config's `spacing` for the whole run; `maskel skeletonize` takes it too. The stage commands take a single `--input`. Several images are processed one after another.
 
-`--spacing` (one value per axis) overrides the config's `spacing` for the whole run; `maskel skeletonize` takes it too. The stage commands take a single `--input`.
+### Large images: tiles
+
+`--tile-shape N` (one value, or one per axis) splits the image into tiles that are processed one at a time, so only one tile has to fit in memory. Tiling needs HDF5 input; other formats are always loaded whole, so `--tile-shape` with them is rejected before anything is read. Without `--tile-shape` the whole image is a single tile. Tiled and untiled runs give the same result as long as the halo is large enough.
+
+`--halo N` (one value, or one per axis; default `100`) is how many voxels are read around each tile for the thinning. As a rule of thumb it should be about 4 × the largest vessel radius in voxels, per axis (on 512³ crops of a vessel network, up to 3.1 × was needed to match an untiled run; Lee94 thinning has no strict bound); each finished tile is checked against that rule, and a warning names the tile and the halo it would need, so a long run can be stopped early. Preprocessing adds its own margin on top.
+
+`--tile-shape auto --max-diameter D` sizes the tiles automatically. `D` is the diameter of the largest structure of interest, in `spacing` units (voxels without spacing). The halo is set to 4 × its radius per axis (`2 × D / spacing`), and the tile cores are made proportional to the halo and as large as possible while each read block, at about 8 bytes per voxel, fits into the free memory divided by `--jobs`. With more than one job the cores are made smaller where needed to give about 3 tiles per job, so a job that finishes early can pick up the next tile, but never below 10 × the halo per axis. The chosen core, halo, tile count and read overhead are printed before the run. `--halo` is not used in this mode, and `--max-diameter` only in this one; `--halo` without `--tile-shape` is rejected as well.
+
+`--jobs N` (`-j`) processes `N` tiles at the same time, each in its own process (HDF5 input only; `0` uses all cores). The result is identical to a serial run. Memory grows by about one tile per job, so `--jobs` and `--tile-shape` together set the memory budget. More jobs than tiles or CPU cores are capped, with a warning. Calling `maskel.skeletonize.skeletonize(..., jobs=N)` from your own script needs the usual `if __name__ == "__main__":` guard, since the jobs are started fresh.
+
+### Checks before the run
+
+Before any tile is processed, a run stops with an error when `--tile-shape` or `--jobs` is used with a non-HDF5 input, when `fill_holes` is on and there is more than one tile, or when the largest tile, read with its halo, would not fit into free memory `--jobs` times over (estimated at the input's bytes per voxel plus about 8 bytes per voxel per tile; measured on vessel masks with a few percent foreground, denser masks need more). It warns when the halos make the run read more than twice the volume.
 
 ### Output
 
@@ -92,7 +104,7 @@ A config JSON has a `schema_version` (currently 10, must match exactly), a top-l
 
 ### Preprocessing
 
-- `preprocessing.fill_holes` (bool, default `false`) — fill holes in the binary segmentation before thinning. Runs first, before the opening and closing.
+- `preprocessing.fill_holes` (bool, default `false`) — fill holes in the binary segmentation before thinning. Runs first, before the opening and closing. Only works on a single tile.
 - `preprocessing.max_hole_size` (int, default `0`) — when `fill_holes` is true, only holes of at most this many voxels are filled; `0` fills all holes.
 - `preprocessing.opening_radius` (int, default `0`) — radius in voxels of the ball (3D) / disk (2D) used for a morphological opening before thinning; `0` disables it. Removes thin bridges, flaps and specks the ball doesn't fit into. Runs before the closing. Same border handling as the closing.
 - `preprocessing.closing_radius` (int, default `0`) — radius in voxels of the ball (3D) / disk (2D) used for a morphological closing before thinning; `0` disables it. Away from the array border this gives the same result as `skimage.morphology.closing(mask, ball(r))`. At the border, the edge voxels are repeated outward first, so objects touching it are neither eroded nor treated as ending there (skimage instead treats the outside as foreground, which also fills background strips narrower than the radius along the border).

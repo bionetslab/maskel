@@ -2,7 +2,8 @@ import numpy as np
 import pytest
 from scipy import ndimage as ndi
 
-from maskel.preprocessing import preprocess_binary
+from maskel.config import PreprocessingConfig
+from maskel.preprocessing import preprocess_binary, preprocessing_margin
 from maskel.utils.arrays import _label_compact
 
 
@@ -34,6 +35,16 @@ class TestFillHoles:
         result = preprocess_binary(img, fill_holes=True, max_hole_size=24)
         assert result[15:17, 15:17].all()
         assert not result[3:9, 3:9].any()
+
+
+class TestPreprocessingMargin:
+    def test_both_balls_on_every_axis(self):
+        preprocessing = PreprocessingConfig(opening_radius=1, closing_radius=2)
+        assert preprocessing_margin(preprocessing, 3) == (6, 6, 6)
+
+    def test_hole_filling_adds_nothing(self):
+        preprocessing = PreprocessingConfig(fill_holes=True, max_hole_size=50)
+        assert preprocessing_margin(preprocessing, 2) == (0, 0)
 
 
 class TestClosingBallFootprint:
