@@ -21,30 +21,43 @@ class TestFillHoles:
         result = preprocess_binary(_ring(32, (12, 12)), fill_holes=True)
         assert result[1:-1, 1:-1].all()
 
-    def test_hole_up_to_max_size_is_filled(self):
-        result = preprocess_binary(_ring(32, (4, 6)), fill_holes=True, max_hole_size=24)
+    def test_hole_within_diameter_is_filled(self):
+        result = preprocess_binary(
+            _ring(32, (4, 6)), fill_holes=True, max_hole_diameter=6
+        )
         assert result[1:-1, 1:-1].all()
 
-    def test_hole_larger_than_max_size_is_kept(self):
-        result = preprocess_binary(_ring(32, (5, 5)), fill_holes=True, max_hole_size=24)
-        assert not result[13:18, 13:18].any()
+    def test_hole_wider_than_diameter_on_one_axis_is_kept(self):
+        result = preprocess_binary(
+            _ring(32, (2, 8)), fill_holes=True, max_hole_diameter=6
+        )
+        assert not result[15:17, 12:20].any()
 
-    def test_only_the_large_hole_is_kept(self):
-        img = _ring(32, (2, 2))
-        img[3:9, 3:9] = 0  # a second, 36-voxel hole
-        result = preprocess_binary(img, fill_holes=True, max_hole_size=24)
-        assert result[15:17, 15:17].all()
-        assert not result[3:9, 3:9].any()
+    def test_extent_uses_spacing(self):
+        ring = _ring(32, (4, 4))
+        filled = preprocess_binary(
+            ring, fill_holes=True, max_hole_diameter=6, spacing=(1.0, 1.0)
+        )
+        kept = preprocess_binary(
+            ring, fill_holes=True, max_hole_diameter=6, spacing=(2.0, 1.0)
+        )
+        assert filled[14:18, 14:18].all()
+        assert not kept[14:18, 14:18].any()
 
 
 class TestPreprocessingMargin:
-    def test_both_balls_on_every_axis(self):
-        preprocessing = PreprocessingConfig(opening_radius=1, closing_radius=2)
-        assert preprocessing_margin(preprocessing, 3) == (6, 6, 6)
+    def test_balls_and_hole_diameter_per_axis(self):
+        preprocessing = PreprocessingConfig(
+            opening_radius=1,
+            closing_radius=2,
+            fill_holes=True,
+            max_hole_diameter=3.0,
+        )
+        assert preprocessing_margin(preprocessing, (3.0, 0.5, 0.5), 3) == (8, 13, 13)
 
-    def test_hole_filling_adds_nothing(self):
-        preprocessing = PreprocessingConfig(fill_holes=True, max_hole_size=50)
-        assert preprocessing_margin(preprocessing, 2) == (0, 0)
+    def test_unlimited_holes_add_nothing(self):
+        preprocessing = PreprocessingConfig(closing_radius=1, fill_holes=True)
+        assert preprocessing_margin(preprocessing, None, 2) == (2, 2)
 
 
 class TestClosingBallFootprint:

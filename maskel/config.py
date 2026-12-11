@@ -53,7 +53,7 @@ class PreprocessingConfig:
     """Morphological clean-up of the mask before thinning."""
 
     fill_holes: bool = False
-    max_hole_size: int = 0
+    max_hole_diameter: float = 0.0
     opening_radius: int = 0
     closing_radius: int = 0
     show_preprocessed: bool = False

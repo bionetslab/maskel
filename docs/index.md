@@ -77,7 +77,7 @@ A voxel list is an HDF5 file with the datasets `coords` (global voxel indices), 
 
 ### Checks before the run
 
-Before any tile is processed, a run stops with an error when `--tile-shape` or `--jobs` is used with a non-HDF5 input, when `fill_holes` is on and there is more than one tile, or when the largest tile, read with its halo, would not fit into free memory `--jobs` times over (estimated at the input's bytes per voxel plus about 8 bytes per voxel per tile; measured on vessel masks with a few percent foreground, denser masks need more). It warns when the halos make the run read more than twice the volume.
+Before any tile is processed, a run stops with an error when `--tile-shape` or `--jobs` is used with a non-HDF5 input, when `fill_holes` has no `max_hole_diameter` but there is more than one tile, or when the largest tile, read with its halo, would not fit into free memory `--jobs` times over (estimated at the input's bytes per voxel plus about 8 bytes per voxel per tile; measured on vessel masks with a few percent foreground, denser masks need more). It warns when the halos make the run read more than twice the volume.
 
 ### Output
 
@@ -91,7 +91,7 @@ A config JSON has a `schema_version` (currently 10, must match exactly), a top-l
 {
   "schema_version": 10,
   "spacing": null,
-  "preprocessing": {"fill_holes": false, "max_hole_size": 0, "opening_radius": 0, "closing_radius": 0, "show_preprocessed": false},
+  "preprocessing": {"fill_holes": false, "max_hole_diameter": 0.0, "opening_radius": 0, "closing_radius": 0, "show_preprocessed": false},
   "postprocessing": {"junction_cleanup": false, "cleanup_threshold_factor": 2.5, "prune_spurs": false, "min_spur_length": 10.0, "spur_iterations": 1},
   "feature_extraction": {"fractal_dimension": false, "radius_features": false, "branch_color_property": "tortuosity", "branch_text": false},
   "output": {"write_skeleton_masks": false, "write_skeleton_radii": false, "write_node_h5": false, "write_branch_csv": false, "write_summary_csv": true, "write_graphml": false, "write_networkx_graph": false}
@@ -104,8 +104,8 @@ A config JSON has a `schema_version` (currently 10, must match exactly), a top-l
 
 ### Preprocessing
 
-- `preprocessing.fill_holes` (bool, default `false`) — fill holes in the binary segmentation before thinning. Runs first, before the opening and closing. Only works on a single tile.
-- `preprocessing.max_hole_size` (int, default `0`) — when `fill_holes` is true, only holes of at most this many voxels are filled; `0` fills all holes.
+- `preprocessing.fill_holes` (bool, default `false`) — fill holes in the binary segmentation before thinning. Runs first, before the opening and closing.
+- `preprocessing.max_hole_diameter` (float, default `0`) — when `fill_holes` is true, only holes that fit in a box of this size per side are filled (in physical units once `spacing` is set, pixels otherwise); `0` fills all holes, which only works without tiling.
 - `preprocessing.opening_radius` (int, default `0`) — radius in voxels of the ball (3D) / disk (2D) used for a morphological opening before thinning; `0` disables it. Removes thin bridges, flaps and specks the ball doesn't fit into. Runs before the closing. Same border handling as the closing.
 - `preprocessing.closing_radius` (int, default `0`) — radius in voxels of the ball (3D) / disk (2D) used for a morphological closing before thinning; `0` disables it. Away from the array border this gives the same result as `skimage.morphology.closing(mask, ball(r))`. At the border, the edge voxels are repeated outward first, so objects touching it are neither eroded nor treated as ending there (skimage instead treats the outside as foreground, which also fills background strips narrower than the radius along the border).
 - `preprocessing.show_preprocessed` (bool, default `false`) — display setting for napari-maskel; the CLI ignores it.

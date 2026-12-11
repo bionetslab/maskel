@@ -68,7 +68,7 @@ def skeletonize(
     ndim = image.ndim
     auto = tile_shape == "auto"
     _check_tiling_args(tile_shape, halo, max_diameter)
-    margin = preprocessing_margin(preprocessing, ndim)
+    margin = preprocessing_margin(preprocessing, spacing, ndim)
     if auto:
         halo = _halo_for_diameter(max_diameter, spacing, ndim)
         padding = tuple(h + m for h, m in zip(halo, margin))
@@ -87,8 +87,14 @@ def skeletonize(
         grid = TileGrid.build(
             image.shape, tile_shape, tuple(h + m for h, m in zip(halo, margin))
         )
-    if len(grid) > 1 and preprocessing.fill_holes:
-        raise ValueError("fill_holes only works on a single tile.")
+    if (
+        len(grid) > 1
+        and preprocessing.fill_holes
+        and preprocessing.max_hole_diameter <= 0
+    ):
+        raise ValueError(
+            "fill_holes without max_hole_diameter only works on a single tile."
+        )
     jobs = _usable_jobs(jobs, len(grid))
     if jobs > 1 and source is None:
         raise ValueError("Parallel tiles need an HDF5 input to read blocks from.")
@@ -286,7 +292,8 @@ def _skeletonize_tile(
             opening_radius=preprocessing.opening_radius,
             closing_radius=preprocessing.closing_radius,
             fill_holes=preprocessing.fill_holes,
-            max_hole_size=preprocessing.max_hole_size,
+            max_hole_diameter=preprocessing.max_hole_diameter,
+            spacing=spacing,
         )
 
         # Mask statistics count only the core, so each voxel counts once.

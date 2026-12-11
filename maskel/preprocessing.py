@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 from scipy import ndimage as ndi
 
@@ -15,15 +17,16 @@ def preprocess_binary(
     opening_radius: int = 0,
     closing_radius: int = 0,
     fill_holes: bool = False,
-    max_hole_size: int = 0,
+    max_hole_diameter: float = 0.0,
+    spacing: tuple[float, ...] | None = None,
 ) -> np.ndarray:
-    """Fill holes (of at most *max_hole_size* voxels, 0 = any), open and close *binary*."""
+    """Fill holes (fitting in a box of *max_hole_diameter*, 0 = any), open and close *binary*."""
     dtype = binary.dtype
     result = binary
     if fill_holes:
         filled = ndi.binary_fill_holes(result)
-        if max_hole_size > 0:
-            _keep_small_holes(filled, filled > result, max_hole_size)
+        if max_hole_diameter > 0:
+            _keep_small_holes(filled, filled > result, max_hole_diameter, spacing)
         result = filled
     if opening_radius > 0:
         result = _ball_morphology(result, opening_radius, "opening")
@@ -32,14 +35,21 @@ def preprocess_binary(
     return result.astype(dtype, copy=False)
 
 
-def _keep_small_holes(filled: np.ndarray, holes: np.ndarray, max_size: int) -> None:
-    """Empty again every hole in *filled* of more than *max_size* voxels."""
+def _keep_small_holes(
+    filled: np.ndarray,
+    holes: np.ndarray,
+    max_diameter: float,
+    spacing: tuple[float, ...] | None,
+) -> None:
+    """Empty again every hole in *filled* whose extent exceeds *max_diameter* on any axis."""
     if not holes.any():
         return
     labels, _ = _label_compact(holes)
-    big = np.bincount(labels.ravel()) > max_size
-    big[0] = False
-    filled[big[labels]] = False
+    step = np.ones(holes.ndim) if spacing is None else np.asarray(spacing)
+    for i, box in enumerate(ndi.find_objects(labels), start=1):
+        extent = np.array([s.stop - s.start for s in box]) * step
+        if (extent > max_diameter).any():
+            filled[box][labels[box] == i] = False
 
 
 def _ball_morphology(binary: np.ndarray, radius: int, op: str) -> np.ndarray:
@@ -71,7 +81,13 @@ def crop_pad(preprocessing: PreprocessingConfig) -> int:
 
 
 def preprocessing_margin(
-    preprocessing: PreprocessingConfig, ndim: int
+    preprocessing: PreprocessingConfig, spacing: tuple[float, ...] | None, ndim: int
 ) -> tuple[int, ...]:
     """Voxels per axis by which preprocessing near a block edge can differ from the whole image."""
-    return (2 * preprocessing.opening_radius + 2 * preprocessing.closing_radius,) * ndim
+    step = (1.0,) * ndim if spacing is None else spacing
+    ball = 2 * preprocessing.opening_radius + 2 * preprocessing.closing_radius
+    if not (preprocessing.fill_holes and preprocessing.max_hole_diameter > 0):
+        return (ball,) * ndim
+    return tuple(
+        ball + math.ceil(preprocessing.max_hole_diameter / s) + 1 for s in step
+    )

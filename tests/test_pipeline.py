@@ -112,6 +112,13 @@ class TestSkeletonize:
         [
             PreprocessingConfig(),
             PreprocessingConfig(opening_radius=1, closing_radius=1),
+            PreprocessingConfig(fill_holes=True, max_hole_diameter=3.0),
+            PreprocessingConfig(
+                fill_holes=True,
+                max_hole_diameter=3.0,
+                opening_radius=1,
+                closing_radius=1,
+            ),
         ],
     )
     @pytest.mark.parametrize("make", [_blobs, _instances])
@@ -151,7 +158,7 @@ class TestSkeletonize:
             skeletonize(_blobs((40, 40)), PreprocessingConfig(), tile_shape=20, jobs=2)
 
     @pytest.mark.filterwarnings("ignore:halo")
-    def test_hole_filling_needs_one_tile(self):
+    def test_unlimited_hole_filling_needs_one_tile(self):
         with pytest.raises(ValueError, match="single tile"):
             skeletonize(
                 _blobs((40, 40)), PreprocessingConfig(fill_holes=True), tile_shape=20
@@ -215,10 +222,10 @@ class TestSkeletonize:
     def test_preprocessing_is_applied_per_label(self):
         mask = np.zeros((20, 40), np.uint8)
         mask[2:18, 2:18] = 1
-        mask[6:14, 6:14] = 0  # 64-voxel hole in label 1
+        mask[6:14, 6:14] = 0  # 8-voxel wide hole in label 1
         mask[2:18, 22:38] = 2
-        mask[9:11, 29:31] = 0  # 4-voxel hole in label 2
-        preprocessing = PreprocessingConfig(fill_holes=True, max_hole_size=10)
+        mask[9:11, 29:31] = 0  # 2-voxel wide hole in label 2
+        preprocessing = PreprocessingConfig(fill_holes=True, max_hole_diameter=6.0)
         voxels = skeletonize(mask, preprocessing)
         assert voxels.mask_voxels.tolist() == [256 - 64, 256]
 

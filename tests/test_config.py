@@ -19,7 +19,7 @@ BLOCKS = [
         {
             "opening_radius": 2,
             "fill_holes": True,
-            "max_hole_size": 50,
+            "max_hole_diameter": 3.0,
             "show_preprocessed": True,
         },
     ),
