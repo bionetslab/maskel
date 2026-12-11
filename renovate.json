@@ -2,5 +2,12 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended"
+  ],
+  "packageRules": [
+    {
+      "description": "Python itself is upgraded by hand, not via Renovate PRs",
+      "matchDepNames": ["python"],
+      "enabled": false
+    }
   ]
 }
