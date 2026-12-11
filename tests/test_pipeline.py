@@ -1,4 +1,6 @@
+import math
 import warnings
+from pathlib import Path
 
 import h5py
 import numpy as np
@@ -17,8 +19,10 @@ from maskel.features import analyze
 from maskel.io.voxels import read_voxels
 from maskel.pipeline import run
 from maskel.postprocessing import postprocess
-from maskel.skeletonize import TILE_BYTES_PER_VOXEL, skeletonize
+from maskel.skeletonize import HALO_PER_RADIUS, TILE_BYTES_PER_VOXEL, skeletonize
 from maskel.tiling import TileGrid
+
+DATA = Path(__file__).parent / "data"
 
 
 def _blobs(shape, seed=0, threshold=0.55):
@@ -132,6 +136,31 @@ class TestSkeletonize:
             tiled = skeletonize(
                 mask, preprocessing, spacing=spacing, tile_shape=(10, 16, 16), halo=12
             )
+        _same(whole, tiled)
+
+    @pytest.mark.parametrize(
+        "preprocessing",
+        [
+            PreprocessingConfig(),
+            PreprocessingConfig(
+                fill_holes=True,
+                max_hole_diameter=3.0,
+                opening_radius=1,
+                closing_radius=1,
+            ),
+        ],
+    )
+    # 512^3 crops of SurpriseGame/WT/wt.h5, named by their start (z, y, x)
+    @pytest.mark.parametrize("path", sorted(DATA.glob("wt_*.h5")), ids=lambda p: p.stem)
+    @pytest.mark.filterwarnings("ignore:halo")
+    def test_tiled_matches_one_tile_on_real_data(self, path, preprocessing):
+        with h5py.File(path, "r") as f:
+            mask = f["data"][()]
+        whole = skeletonize(mask, preprocessing)
+        assert len(whole.coords) > 20000
+        # the halo the rule asks for must be enough for an identical result
+        halo = math.ceil(HALO_PER_RADIUS * whole.radius.max())
+        tiled = skeletonize(mask, preprocessing, tile_shape=128, halo=halo)
         _same(whole, tiled)
 
     @pytest.mark.filterwarnings("ignore:halo", "ignore:Largest radius")
