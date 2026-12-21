@@ -1,6 +1,7 @@
 import h5py
 import numpy as np
 import pandas as pd
+import pytest
 from scipy import ndimage as ndi
 
 from maskel.config import (
@@ -89,11 +90,23 @@ class TestAnalyze:
             "skeleton-id",
             "node-id-src",
             "node-id-dst",
+            *(f"image-coord-src-{i}" for i in range(2)),
+            *(f"image-coord-dst-{i}" for i in range(2)),
+            *(f"coord-src-{i}" for i in range(2)),
+            *(f"coord-dst-{i}" for i in range(2)),
             "branch-type",
             "branch-distance",
             "euclidean-distance",
             "tortuosity",
             "straightness",
+            "mean_radius",
+            "std_radius",
+            "min_radius",
+            "max_radius",
+            "volume",
+            "surface_area",
+            "mean_intensity",
+            "std_intensity",
         ]
 
     def test_summary_columns_in_order(self):
@@ -102,7 +115,8 @@ class TestAnalyze:
         (result,) = analyze(voxels, features)
         keys = list(result.summary)
         assert keys[:3] == ["object_id", "num_nodes", "num_edges"]
-        assert keys[-6:-2] == ["mean_radius", "std_radius", "min_radius", "max_radius"]
+        assert keys[-9:-5] == ["mean_radius", "std_radius", "min_radius", "max_radius"]
+        assert keys[-3:] == ["mean_intensity", "std_intensity", "longest_shortest_path"]
         assert not any("diameter" in key for key in keys)
 
     def test_nodes_are_the_voxels_with_degree_and_scaled_coords(self):
@@ -174,3 +188,88 @@ class TestRun:
         run(tmp_path / "vessels.npy", tmp_path / "out", PipelineConfig(), name="other")
         assert (tmp_path / "out" / "other_voxels.h5").is_file()
         assert (tmp_path / "out" / "other_summary.csv").is_file()
+
+
+def _cross():
+    """A plus-shaped mask away from the origin: four arms meeting at (42, 61)."""
+    mask = np.zeros((60, 80), np.uint8)
+    mask[40:44, 50:75] = 1
+    mask[30:55, 60:63] = 1
+    return mask
+
+
+class TestReviewerOutputs:
+    def test_unmeasured_radii_are_nan_not_zero(self):
+        voxels = skeletonize(_blobs((40, 40)), PreprocessingConfig())
+        (result,) = analyze(voxels, FeatureConfig(), branches=True)
+        for key in ("mean_radius", "max_radius", "mean_segment_volume"):
+            assert np.isnan(result.summary[key])
+        assert all(np.isnan(r["mean_radius"]) for r in result.branch_records)
+
+    def test_measured_radii_are_numbers(self):
+        voxels = skeletonize(_blobs((40, 40)), PreprocessingConfig())
+        features = FeatureConfig(radius_features=True)
+        (result,) = analyze(voxels, features, branches=True)
+        assert result.summary["mean_radius"] > 0
+
+    def test_branch_end_points_in_full_image_and_physical_coordinates(self):
+        voxels = skeletonize(_cross(), PreprocessingConfig(), spacing=(2.0, 0.5))
+        (result,) = analyze(voxels, FeatureConfig(), branches=True)
+        skeleton = {tuple(c) for c in voxels.coords}
+        for row in result.branch_records:
+            src = (row["image-coord-src-0"], row["image-coord-src-1"])
+            assert src in skeleton  # full image, not the cropped object
+            assert row["coord-src-0"] == pytest.approx(2.0 * src[0])
+            assert row["coord-src-1"] == pytest.approx(0.5 * src[1])
+
+    def test_skan_pixel_values_are_not_reported(self):
+        voxels = skeletonize(_cross(), PreprocessingConfig())
+        (result,) = analyze(voxels, FeatureConfig(), branches=True)
+        assert "mean-pixel-value" not in result.branch_data
+
+    def test_intensity_along_branches_and_objects(self):
+        mask = _cross()
+        voxels = skeletonize(mask, PreprocessingConfig())
+        intensity = np.zeros(mask.shape)
+        intensity[:, 61:] = 10.0  # the right arm and the vertical line
+        (result,) = analyze(voxels, FeatureConfig(), branches=True, intensity=intensity)
+        values = intensity[tuple(voxels.coords.T)]
+        assert result.summary["mean_intensity"] == pytest.approx(values.mean())
+        means = sorted(r["mean_intensity"] for r in result.branch_records)
+        assert means[0] < means[-1]
+
+    def test_intensity_must_match_the_mask(self):
+        voxels = skeletonize(_cross(), PreprocessingConfig())
+        with pytest.raises(ValueError, match="shape"):
+            list(analyze(voxels, FeatureConfig(), intensity=np.zeros((3, 3))))
+
+    def test_longest_shortest_path_runs_between_two_arm_ends(self):
+        voxels = skeletonize(_cross(), PreprocessingConfig())
+        features = FeatureConfig(longest_shortest_path=True)
+        (result,) = analyze(voxels, features, branches=True)
+        lengths = sorted(r["branch-distance"] for r in result.branch_records)
+        assert result.summary["longest_shortest_path"] == pytest.approx(
+            sum(lengths[-2:])
+        )
+        path = result.longest_path
+        steps = np.abs(np.diff(path, axis=0)).max(axis=1)
+        assert (steps == 1).all()  # one connected voxel path
+        assert {tuple(c) for c in path} <= {tuple(c) for c in voxels.coords}
+
+    def test_longest_shortest_path_is_na_unless_asked_for(self):
+        voxels = skeletonize(_cross(), PreprocessingConfig())
+        (result,) = analyze(voxels, FeatureConfig())
+        assert np.isnan(result.summary["longest_shortest_path"])
+        assert result.longest_path is None
+
+    def test_progress_counts_labels(self):
+        mask = _instances((48, 48))
+        calls = []
+        voxels = skeletonize(
+            mask, PreprocessingConfig(), progress=lambda *a: calls.append(a)
+        )
+        total = len(voxels.labels)
+        assert calls == [(i, total) for i in range(1, total + 1)]
+        calls.clear()
+        list(analyze(voxels, FeatureConfig(), progress=lambda *a: calls.append(a)))
+        assert calls[-1] == (total, total)

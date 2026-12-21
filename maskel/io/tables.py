@@ -27,11 +27,17 @@ def write_csv(path: Path, rows: Iterable[dict[str, object]]) -> None:
             writer.writerow({k: _rounded(v) for k, v in row.items()})
 
 
+# What a feature that was not measured (NaN) is written as
+NA = "NA"
+
+
 def _rounded(value: object) -> object:
-    """*value* as a plain Python value, rounded to `DECIMALS` places if it is a float."""
+    """*value* as a plain Python value, rounded to `DECIMALS` places if it is a float, `NA` if NaN."""
     if isinstance(value, np.generic):
         value = value.item()
-    return round(value, DECIMALS) if isinstance(value, float) else value
+    if isinstance(value, float):
+        return NA if np.isnan(value) else round(value, DECIMALS)
+    return value
 
 
 def write_features(

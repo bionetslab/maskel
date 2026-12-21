@@ -36,22 +36,31 @@ _EMPTY_FEATURES: dict[str, float | int] = {
     "fractal_dimension_r2": 0.0,
     "mask_area": 0.0,
     "mask_area_fraction": 0.0,
-    "mean_radius": 0.0,
-    "std_radius": 0.0,
-    "min_radius": 0.0,
-    "max_radius": 0.0,
-    "mean_segment_volume": 0.0,
-    "mean_surface_area": 0.0,
+    "mean_radius": float("nan"),
+    "std_radius": float("nan"),
+    "min_radius": float("nan"),
+    "max_radius": float("nan"),
+    "mean_segment_volume": float("nan"),
+    "mean_surface_area": float("nan"),
+    "mean_intensity": float("nan"),
+    "std_intensity": float("nan"),
+    "longest_shortest_path": float("nan"),
 }
 
 
+# Columns of features that are not always measured: NaN (written as NA)
+# when they are not, rather than 0, which would look like a measurement.
 _RADIUS_STATS_DEFAULTS: dict[str, float] = {
-    "mean_radius": 0.0,
-    "std_radius": 0.0,
-    "min_radius": 0.0,
-    "max_radius": 0.0,
-    "mean_segment_volume": 0.0,
-    "mean_surface_area": 0.0,
+    "mean_radius": float("nan"),
+    "std_radius": float("nan"),
+    "min_radius": float("nan"),
+    "max_radius": float("nan"),
+    "mean_segment_volume": float("nan"),
+    "mean_surface_area": float("nan"),
+}
+_INTENSITY_DEFAULTS: dict[str, float] = {
+    "mean_intensity": float("nan"),
+    "std_intensity": float("nan"),
 }
 
 
@@ -63,6 +72,8 @@ def extract_summary_features(
     fractal: tuple[float, float] = (0.0, 0.0),
     radius_stats: dict[str, float] | None = None,
     spacing: tuple[float, ...] | None = None,
+    intensity_stats: dict[str, float] | None = None,
+    longest_shortest_path: float = float("nan"),
 ) -> dict[str, float | int]:
     """Topology, length, tortuosity, mask and radius statistics of one label's branch table."""
     if branch_data.empty:
@@ -162,4 +173,7 @@ def extract_summary_features(
         "mask_area": mask_area,
         "mask_area_fraction": mask_area_fraction,
         **radius,
+        **_INTENSITY_DEFAULTS,
+        **(intensity_stats or {}),
+        "longest_shortest_path": longest_shortest_path,
     }

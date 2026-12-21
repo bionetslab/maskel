@@ -233,9 +233,9 @@ class TestWriteCsv:
         write_csv(tmp_path / "a.csv", [{"b": np.int64(1)}, {"a": 2.5}])
         assert (tmp_path / "a.csv").read_text().splitlines() == ["b,a", "1,", ",2.5"]
 
-    def test_floats_rounded_ints_kept(self, tmp_path):
+    def test_floats_rounded_ints_kept_nan_as_na(self, tmp_path):
         write_csv(tmp_path / "a.csv", [{"a": np.float64(1.23456), "b": 3, "c": np.nan}])
-        assert (tmp_path / "a.csv").read_text().splitlines() == ["a,b,c", "1.235,3,nan"]
+        assert (tmp_path / "a.csv").read_text().splitlines() == ["a,b,c", "1.235,3,NA"]
 
     def test_empty_rows_write_nothing(self, tmp_path):
         write_csv(tmp_path / "a.csv", [])

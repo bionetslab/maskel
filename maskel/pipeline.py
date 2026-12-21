@@ -5,6 +5,8 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+import numpy as np
+
 from maskel.config import PipelineConfig
 from maskel.features import analyze
 from maskel.io.images import open_image
@@ -31,12 +33,17 @@ def run(
     *,
     name: str | None = None,
     dataset: str | None = None,
+    intensity_path: Path | None = None,
 ) -> None:
-    """Run all three stages on *input_path*, writing both voxel lists and the features under *name* (default: the file stem)."""
+    """Run all three stages on *input_path*, writing both voxel lists and the features under *name* (default: the file stem).
+
+    *intensity_path* is an image of the mask's shape whose values are
+    measured along the skeleton (mean and standard deviation).
+    """
     name = Path(input_path).stem if name is None else name
     voxels = run_skeletonize(input_path, out_dir, config, name, dataset=dataset)
     voxels = run_postprocess(voxels, out_dir, config, name)
-    run_features(voxels, out_dir, config, name)
+    run_features(voxels, out_dir, config, name, intensity_path=intensity_path)
 
 
 def run_skeletonize(
@@ -80,10 +87,19 @@ def run_postprocess(
 
 
 def run_features(
-    voxels: VoxelList, out_dir: Path, config: PipelineConfig, name: str
+    voxels: VoxelList,
+    out_dir: Path,
+    config: PipelineConfig,
+    name: str,
+    *,
+    intensity_path: Path | None = None,
 ) -> None:
-    """Stage 3: write the feature tables and graphs of *voxels*."""
+    """Stage 3: write the feature tables and graphs of *voxels*, measuring the image at *intensity_path* if given."""
     start = time.monotonic()
+    intensity = None
+    if intensity_path is not None:
+        with open_image(intensity_path, None) as image:
+            intensity = np.asarray(image)
     counts = {"labels": 0, "branches": 0}
 
     def counted(results):
@@ -101,6 +117,7 @@ def run_features(
         or output.write_networkx_graph,
         branches=output.write_branch_csv,
         nodes=output.write_node_h5,
+        intensity=intensity,
     )
     written = write_features(out_dir, name, counted(results), output, voxels)
     _report(

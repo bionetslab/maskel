@@ -150,6 +150,21 @@ class TestStageCommands:
         )
         assert (out / "cross_summary.csv").is_file()
 
+    def test_intensity_image_is_measured(self, tmp_path, monkeypatch):
+        import pandas as pd
+
+        _write_mask(tmp_path / "cross.h5")
+        with h5py.File(tmp_path / "cross.h5") as f:
+            shape = f[next(iter(f))].shape
+        np.save(tmp_path / "signal.npy", np.full(shape, 7.0))
+        out = tmp_path / "out"
+        argv = ["run", "--input", tmp_path / "cross.h5", "--out", out]
+        argv += ["--intensity", tmp_path / "signal.npy"]
+        assert _main(monkeypatch, *argv) == 0
+        summary = pd.read_csv(out / "cross_summary.csv")
+        assert summary["mean_intensity"].tolist() == [7.0]
+        assert summary["mean_radius"].isna().all()  # written as NA
+
     def test_spacing_comes_from_config(self, tmp_path, monkeypatch):
         from maskel.config import PipelineConfig, save_pipeline_config
         from maskel.io.voxels import read_voxels

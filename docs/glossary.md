@@ -10,6 +10,8 @@ One row per object per image. Written with `output.write_summary_csv` (on by def
 
 Every mask-derived field below (`mask_area`, `mask_area_fraction`, and the radius statistics) is measured against the mask *after* preprocessing — if `preprocessing.opening_radius`, `preprocessing.closing_radius` or `preprocessing.fill_holes` is set, that's the modified mask, not the raw input.
 
+Features that are only measured on request (radius, intensity, longest shortest path) are written as `NA` when they are not measured, never as `0`, so tables with and without them can be combined. `NA` also marks values that are undefined, such as the tortuosity of a cycle.
+
 - `image` — the image name: the input file's stem, without the `_voxels`/`_voxels_post` suffix when stage 3 reads a voxel list.
 - `object_id` — the mask's own label value for this object (`1` for a plain binary mask).
 - `num_nodes` — number of distinct graph nodes (junctions/endpoints) referenced by any branch in this object.
@@ -26,9 +28,11 @@ Every mask-derived field below (`mask_area`, `mask_area_fraction`, and the radiu
 - `fractal_dimension_r2` — R² goodness-of-fit of the log-log line used to compute `fractal_dimension` (fit-quality indicator, not a feature of the mask itself).
 - `mask_area` — foreground pixel/voxel count of this object in the binary mask, before thinning (see note above on which mask). Despite the name, this is an area in 2D and a volume in 3D. **Spacing-aware**: scaled by the pixel/voxel's physical area/volume (`spacing[0] * spacing[1] * ...`) when set.
 - `mask_area_fraction` — the same foreground count as a fraction (0–1) of the pixel/voxel count of the object's bounding box, padded by 1 plus twice the opening and closing radii and clipped to the image. A ratio, so unaffected by `spacing`.
-- `mean_radius` / `std_radius` / `min_radius` / `max_radius` — statistics of the radius (distance to the nearest background voxel), taken at every skeleton pixel of this object (not per-branch — see the branch-level fields of the same name for that). Requires `feature_extraction.radius_features`. **Spacing-aware** (distances are measured with `spacing`). Pixels added by junction cleanup get an estimated radius: the mean radius of the collapsed cycle at its centroid, interpolated linearly along the lines to it.
-- `mean_segment_volume` — mean of the branch-level `volume` column (see below) across this object's branches. Requires `feature_extraction.radius_features`; `0.0` when there are no branches with a valid radius. **Spacing-aware.**
+- `mean_radius` / `std_radius` / `min_radius` / `max_radius` — statistics of the radius (distance to the nearest background voxel), taken at every skeleton pixel of this object (not per-branch — see the branch-level fields of the same name for that). Requires `feature_extraction.radius_features`; `NA` otherwise. **Spacing-aware** (distances are measured with `spacing`). Pixels added by junction cleanup get an estimated radius: the mean radius of the collapsed cycle at its centroid, interpolated linearly along the lines to it.
+- `mean_segment_volume` — mean of the branch-level `volume` column (see below) across this object's branches. Requires `feature_extraction.radius_features` (`NA` otherwise); `NA` when there are no branches with a valid radius. **Spacing-aware.**
 - `mean_surface_area` — mean of the branch-level `surface_area` column across this object's branches. Same requirements and spacing-awareness.
+- `mean_intensity` / `std_intensity` — mean and standard deviation of an intensity image's values at this object's skeleton voxels. Only with an intensity image (`--intensity` on the command line, or `analyze(..., intensity=image)`), which must have the mask's shape; `NA` otherwise.
+- `longest_shortest_path` — the longest of the shortest paths between any two nodes of this object's graph (its graph diameter), measured along the skeleton. Requires `feature_extraction.longest_shortest_path`; `NA` otherwise. Exact also for graphs with cycles. **Spacing-aware.**
 
 ## Branch-level features (`<image>_branches.csv`)
 
@@ -37,14 +41,17 @@ One row per branch (skeleton edge between two graph nodes). Written with `output
 - `object_id` — added by maskel; the object this branch belongs to.
 - `skeleton-id` — which connected skeleton fragment (within this object) the branch belongs to, in case `num_components` > 1. Not the same as `object_id`.
 - `node-id-src` / `node-id-dst` — the two endpoint nodes' ids in this object's own graph: the row index within this object's block of `<image>_nodes.h5`.
+- `image-coord-src-<axis>` / `image-coord-dst-<axis>` — the two end points' voxel indices in the **full input image** (not in a crop around the object), one column per axis. Never spacing-scaled.
+- `coord-src-<axis>` / `coord-dst-<axis>` — the same end points in physical units (`image-coord` × `spacing`). **Spacing-aware.**
 - `branch-type` — `0` = endpoint-to-endpoint (an isolated segment, both ends degree 1), `1` = endpoint-to-junction (a tip), `2` = junction-to-junction, `3` = isolated cycle (a closed loop with no branch point, so both ends are the same node).
 - `branch-distance` — the branch's path length along the skeleton (sum of step-to-step distances, not a straight line). **Spacing-aware.**
 - `euclidean-distance` — straight-line distance between the source and destination nodes, computed from their spacing-scaled coordinates (`coords_scaled` in `<image>_nodes.h5`). **Spacing-aware.**
-- `tortuosity` — `branch-distance / euclidean-distance`; `NaN` when `euclidean-distance` is `0` (a cycle). A length ratio, so unaffected by `spacing` even though both inputs are spacing-aware.
-- `straightness` — the inverse, `euclidean-distance / branch-distance`; `NaN` when `branch-distance` is `0`. Also spacing-independent.
-- `mean_radius` / `std_radius` / `min_radius` / `max_radius` — radius statistics along just this branch's path (as opposed to the object-level fields of the same name, which cover the whole object). Requires `feature_extraction.radius_features`. **Spacing-aware.**
+- `tortuosity` — `branch-distance / euclidean-distance`; `NA` when `euclidean-distance` is `0` (a cycle). A ratio of two lengths: a uniform spacing cancels out, but an anisotropic spacing weights the axes differently and changes it, so it is **spacing-aware** when the spacing is anisotropic.
+- `straightness` — the inverse, `euclidean-distance / branch-distance`; `NA` when `branch-distance` is `0`. Spacing-aware in the same way.
+- `mean_radius` / `std_radius` / `min_radius` / `max_radius` — radius statistics along just this branch's path (as opposed to the object-level fields of the same name, which cover the whole object). Requires `feature_extraction.radius_features`; `NA` otherwise. **Spacing-aware.**
 - `volume` — this branch modeled as a chain of frustums between consecutive skeleton pixels along its path: each step's physical length (diagonal- and spacing-aware) weighted by the average radius of its two endpoints, summed as `π × Σ(r_mid² × step_length)`. Requires `feature_extraction.radius_features`. **Spacing-aware.**
 - `surface_area` — the same frustum chain's lateral surface area, `2π × Σ(r_mid × step_length)`. Same requirements and spacing-awareness.
+- `mean_intensity` / `std_intensity` — mean and standard deviation of the intensity image along this branch's voxels (see the object-level fields); `NA` without an intensity image.
 
 ## Node-level features (`<image>_nodes.h5`)
 

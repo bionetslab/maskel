@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import numpy as np
 from scipy import ndimage as ndi
 
@@ -17,8 +19,12 @@ def skeletonize(
     preprocessing: PreprocessingConfig,
     *,
     spacing: tuple[float, ...] | None = None,
+    progress: Callable[[int, int], None] | None = None,
 ) -> VoxelList:
-    """Preprocess, thin and measure every label of *image*; a single label is renamed 1."""
+    """Preprocess, thin and measure every label of *image*; a single label is renamed 1.
+
+    *progress(done, total)* is called after every label.
+    """
     mask = np.asarray(image)
     # Integer labels are needed by find_objects and the label comparison
     if not np.issubdtype(mask.dtype, np.integer):
@@ -28,10 +34,14 @@ def skeletonize(
 
     labels, mask_voxels, crop_voxels = [], [], []
     coords_parts, radius_parts, label_parts = [], [], []
-    for index, box in enumerate(ndi.find_objects(mask)):
+    boxes = ndi.find_objects(mask)
+    total = sum(box is not None for box in boxes)
+    done = 0
+    for index, box in enumerate(boxes):
         if box is None:
             continue
         label = index + 1
+        done += 1
 
         # Crop the label's bounding box, padded for preprocessing
         crop = tuple(
@@ -51,6 +61,8 @@ def skeletonize(
 
         # Preprocessing may remove the label entirely: nothing to thin
         if not binary.any():
+            if progress is not None:
+                progress(done, total)
             continue
 
         # Thin the crop, measure each skeleton voxel's radius, store in image coordinates
@@ -58,6 +70,8 @@ def skeletonize(
         coords_parts.append(coords + [s.start for s in crop])
         radius_parts.append(skeleton_radii(binary, coords, spacing))
         label_parts.append(np.full(len(coords), label, np.int64))
+        if progress is not None:
+            progress(done, total)
 
     label_ids = np.array(labels, dtype=np.int64)
     label_column = np.concatenate([np.empty(0, np.int64)] + label_parts)

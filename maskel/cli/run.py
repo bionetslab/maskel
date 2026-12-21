@@ -36,6 +36,7 @@ def add_parsers(subparsers: argparse._SubParsersAction) -> None:
     )
     _add_dataset_arg(run)
     _add_spacing_arg(run)
+    _add_intensity_arg(run, several=True)
     _add_common_args(run)
     run.set_defaults(handler=run_all)
 
@@ -62,6 +63,7 @@ def add_parsers(subparsers: argparse._SubParsersAction) -> None:
         "features", help="Stage 3: voxel list -> feature tables and graphs."
     )
     features.add_argument("--input", required=True, help="Voxel list (.h5).")
+    _add_intensity_arg(features, several=False)
     _add_common_args(features)
     features.set_defaults(handler=run_features)
 
@@ -83,6 +85,41 @@ def _add_spacing_arg(parser: argparse.ArgumentParser) -> None:
         help="Per-axis physical voxel size (e.g. '--spacing 1.0 0.5 0.5'), "
         "overriding the config's spacing for this run.",
     )
+
+
+def _add_intensity_arg(parser: argparse.ArgumentParser, *, several: bool) -> None:
+    """The --intensity argument: an image whose values are measured along the skeleton."""
+    extra = (
+        " With several inputs, a directory holding one intensity image per "
+        "input under the same file name."
+        if several
+        else ""
+    )
+    parser.add_argument(
+        "--intensity",
+        default=None,
+        help="Intensity image of the mask's shape: adds the mean and standard "
+        "deviation of its values along every branch and object "
+        "(mean_intensity, std_intensity)." + extra,
+    )
+
+
+def _intensity_for(input_path: Path, intensity: str | None, count: int) -> Path | None:
+    """The intensity image for *input_path*: --intensity itself, or its namesake in the --intensity directory."""
+    if intensity is None:
+        return None
+    given = Path(intensity)
+    if given.is_dir():
+        match = given / input_path.name
+        if not match.exists():
+            raise ValueError(f"No intensity image '{match}' for '{input_path}'.")
+        return match
+    if count > 1:
+        raise ValueError(
+            "With several inputs, --intensity must be a directory with one "
+            "intensity image per input under the same file name."
+        )
+    return given
 
 
 def _add_common_args(parser: argparse.ArgumentParser) -> None:
@@ -146,8 +183,18 @@ def run_all(args: argparse.Namespace) -> int:
     if jobs < 1:
         raise ValueError("--jobs must be 0 (auto) or a positive integer")
     out_dir = Path(args.out)
+    intensity = getattr(args, "intensity", None)
     tasks = [
-        (path, out_dir, config, {"name": name, "dataset": args.dataset})
+        (
+            path,
+            out_dir,
+            config,
+            {
+                "name": name,
+                "dataset": args.dataset,
+                "intensity_path": _intensity_for(path, intensity, len(paths)),
+            },
+        )
         for path, name in zip(paths, _unique_names(paths), strict=True)
     ]
 
@@ -229,5 +276,8 @@ def run_features(args: argparse.Namespace) -> int:
     from maskel import pipeline
 
     voxels, name = pipeline.load_voxels(Path(args.input))
-    pipeline.run_features(voxels, Path(args.out), _config(args), name)
+    intensity = None if args.intensity is None else Path(args.intensity)
+    pipeline.run_features(
+        voxels, Path(args.out), _config(args), name, intensity_path=intensity
+    )
     return 0

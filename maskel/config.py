@@ -90,6 +90,8 @@ class FeatureConfig:
 
     fractal_dimension: bool = False
     radius_features: bool = False
+    # The longest of all shortest paths between two nodes, per label
+    longest_shortest_path: bool = False
     branch_color_property: str = "tortuosity"
     branch_text: bool = False
 
